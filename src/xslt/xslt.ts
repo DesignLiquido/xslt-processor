@@ -745,11 +745,6 @@ export class Xslt {
             return;
         }
 
-        // TODO: Check why apply-templates was sorting and filing parameters
-        // automatically.
-        /* this.xsltWithParam(sortContext, template);
-        this.xsltSort(sortContext, template); */
-
         const mode: string | null = xmlGetAttribute(template, 'mode');
         const effectiveMode = mode || null;
         const top = template.ownerDocument.documentElement;
@@ -769,7 +764,7 @@ export class Xslt {
         // Honour <xsl:sort> children (XSLT 1.0 section 10): the selected nodes
         // are processed in sorted order, not document order.
         this.xsltSort(modifiedContext, template);
-        // Process nodes in document order, selecting the BEST matching template for each node.
+        // Process nodes in sorted order (document order without xsl:sort), selecting the BEST matching template for each node.
         // This is the XSLT 3.0 compliant behavior - only ONE template executes per node.
         for (let j = 0; j < modifiedContext.contextSize(); ++j) {
             const currentNode = modifiedContext.nodeList[j];
@@ -1329,6 +1324,10 @@ export class Xslt {
             domAppendChild(destination, node);
         } else if (source.nodeType == DOM_COMMENT_NODE) {
             let node = domCreateComment(this.outputDocument, source.nodeValue);
+            node.siblingPosition = destination.childNodes.length;
+            domAppendChild(destination, node);
+        } else if (source.nodeType == DOM_PROCESSING_INSTRUCTION_NODE) {
+            let node = domCreateProcessingInstruction(this.outputDocument, source.nodeName, source.nodeValue);
             node.siblingPosition = destination.childNodes.length;
             domAppendChild(destination, node);
         } else if (source.nodeType == DOM_ATTRIBUTE_NODE) {
@@ -3152,12 +3151,18 @@ export class Xslt {
         for (const node of allNodes) {
             if (nodeMatchesPattern(node, match, context, this.matchResolver, this.xPath)) {
                 const nodeContext = context.clone([node]);
-                const attribute = this.xPath.xPathEval(use, nodeContext);
-                const attributeValue = attribute.stringValue();
-                if (!(attributeValue in context.keys[name])) {
-                    context.keys[name][attributeValue] = new NodeSetValue([node]);
-                } else {
-                    context.keys[name][attributeValue].nodeSetValue().push(node);
+                const useResult = this.xPath.xPathEval(use, nodeContext);
+                // XSLT 1.0 §12.2: when `use` yields a node-set, the node has
+                // one key value per node in it (its string-value).
+                const keyValues = useResult instanceof NodeSetValue
+                    ? Array.from(new Set(useResult.nodeSetValue().map((n: XNode) => xmlValue(n, true))))
+                    : [useResult.stringValue()];
+                for (const keyValue of keyValues) {
+                    if (!Object.prototype.hasOwnProperty.call(context.keys[name], keyValue)) {
+                        context.keys[name][keyValue] = new NodeSetValue([node]);
+                    } else {
+                        context.keys[name][keyValue].nodeSetValue().push(node);
+                    }
                 }
             }
         }
@@ -3477,88 +3482,78 @@ export class Xslt {
     ): string {
         if (numbers.length === 0) return '0';
 
-        // Parse the format string to extract format tokens and separators
-        // Format like "1.a.i" has tokens ["1", "a", "i"] with separator "."
-        const { tokens, separators } = this.parseFormatString(format);
+        const { prefix, tokens, separators, suffix } = this.parseFormatString(format);
 
-        const formattedParts: string[] = [];
+        let result = prefix;
         for (let i = 0; i < numbers.length; i++) {
-            // Use corresponding token, or last token if we run out
+            // Numbers past the last format token reuse the last token (XSLT 1.0 §7.7.1).
             const tokenIndex = Math.min(i, tokens.length - 1);
-            const token = tokens[tokenIndex] || '1';
-            const formatted = this.xsltFormatNumber(numbers[i], token, groupingSeparator, groupingSize);
-            formattedParts.push(formatted);
+            if (i > 0) {
+                // A number is separated from the previous one by the separator
+                // preceding its format token, or "." for the first format token.
+                result += tokenIndex > 0 ? separators[tokenIndex] : '.';
+            }
+            result += this.xsltFormatNumber(numbers[i], tokens[tokenIndex], groupingSeparator, groupingSize);
         }
 
-        // Join with separators
-        if (formattedParts.length === 1) {
-            return formattedParts[0];
-        }
-
-        let result = formattedParts[0];
-        for (let i = 1; i < formattedParts.length; i++) {
-            // Use corresponding separator, or last separator if we run out
-            const sepIndex = Math.min(i - 1, separators.length - 1);
-            const sep = separators.length > 0 ? separators[sepIndex] : '.';
-            result += sep + formattedParts[i];
-        }
-
-        return result;
+        return result + suffix;
     }
 
     /**
-     * Parses a format string into tokens and separators.
-     * E.g., "1.a.i" -> tokens: ["1", "a", "i"], separators: [".", "."]
+     * Splits an `xsl:number` format string into alphanumeric format tokens and
+     * the non-alphanumeric text around them (XSLT 1.0 §7.7.1).
+     * E.g. "(1.a) " -> prefix "(", tokens ["1", "a"], separators[1] ".", suffix ") ".
      * @param format The format string.
-     * @returns Object with tokens and separators arrays.
+     * @returns `separators[k]` is the text preceding `tokens[k]`, for k >= 1.
      */
-    protected parseFormatString(format: string): { tokens: string[]; separators: string[] } {
+    protected parseFormatString(format: string): {
+        prefix: string;
+        tokens: string[];
+        separators: string[];
+        suffix: string;
+    } {
+        // Alphanumeric: ASCII digits, or any character with case (letters).
+        const isAlphanumeric = (ch: string) => /[0-9]/.test(ch) || ch.toLowerCase() !== ch.toUpperCase();
+        const parts: string[] = [];
+        for (const ch of Array.from(format)) {
+            const last = parts.length - 1;
+            if (last >= 0 && isAlphanumeric(parts[last].charAt(0)) === isAlphanumeric(ch)) {
+                parts[last] += ch;
+            } else {
+                parts.push(ch);
+            }
+        }
+        const isToken = (part: string) => isAlphanumeric(part.charAt(0));
+
+        let prefix = '';
+        let suffix = '';
         const tokens: string[] = [];
         const separators: string[] = [];
+        let pendingSeparator = '';
 
-        // Format tokens are: 1, 01, 001, a, A, i, I, or sequences like 0001
-        // Everything else is a separator
-        const tokenRegex = /^(0*1|[aAiI])/;
-        let remaining = format;
-        let lastWasToken = false;
-
-        while (remaining.length > 0) {
-            const match = remaining.match(tokenRegex);
-            if (match) {
-                tokens.push(match[1]);
-                remaining = remaining.substring(match[1].length);
-                lastWasToken = true;
-            } else {
-                // This character is a separator
-                if (lastWasToken && tokens.length > 0) {
-                    // Find separator until next token or end
-                    let sepEnd = 1;
-                    while (sepEnd < remaining.length && !remaining.substring(sepEnd).match(tokenRegex)) {
-                        sepEnd++;
-                    }
-                    separators.push(remaining.substring(0, sepEnd));
-                    remaining = remaining.substring(sepEnd);
+        for (const part of parts) {
+            if (isToken(part)) {
+                if (tokens.length === 0) {
+                    prefix = pendingSeparator;
                 } else {
-                    // Leading separator or continuation - skip one char
-                    remaining = remaining.substring(1);
+                    separators[tokens.length] = pendingSeparator;
                 }
-                lastWasToken = false;
+                tokens.push(part);
+                pendingSeparator = '';
+            } else {
+                pendingSeparator = part;
             }
         }
 
-        // Default to "1" if no tokens found
         if (tokens.length === 0) {
+            // No format token: "1" is used, and the whole string is a prefix.
+            prefix = pendingSeparator;
             tokens.push('1');
+        } else {
+            suffix = pendingSeparator;
         }
 
-        // Default separator is "."
-        if (separators.length === 0 && tokens.length > 1) {
-            for (let i = 1; i < tokens.length; i++) {
-                separators.push('.');
-            }
-        }
-
-        return { tokens, separators };
+        return { prefix, tokens, separators, suffix };
     }
 
     /**

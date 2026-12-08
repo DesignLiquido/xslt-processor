@@ -6,7 +6,8 @@ import {
     domCreateTextNode,
     domCreateComment,
     domCreateCDATASection,
-    domCreateDTDSection
+    domCreateDTDSection,
+    domCreateProcessingInstruction
 } from './functions';
 
 import { XDocument } from './xdocument';
@@ -293,6 +294,23 @@ export class XmlParser {
                         let node = domCreateComment(xmlDocument, xml.slice(i + 4, i + endTagIndex + 4));
                         domAppendChild(parent, node);
                         i += endTagIndex + 6;
+                    }
+                } else if (xml.charAt(i + 1) === '?') {
+                    // Processing instruction: <?target data?>. The XML declaration
+                    // (<?xml ...?>) is not a processing instruction and is dropped.
+                    const endIndex = xml.indexOf('?>', i + 2);
+                    if (endIndex >= 0) {
+                        const content = xml.slice(i + 2, endIndex);
+                        const target = /^[^\s?]+/.exec(content)?.[0] ?? '';
+                        if (target && target.toLowerCase() !== 'xml') {
+                            const data = content.slice(target.length).replace(/^[\t\n\r ]+/, '');
+                            const node = domCreateProcessingInstruction(xmlDocument, target, data);
+                            node.siblingPosition = parent.childNodes.length;
+                            domAppendChild(parent, node);
+                        }
+                        i = endIndex + 1;
+                    } else {
+                        tag = true;
                     }
                 } else if (xml.slice(i + 1, i + 9) === '![CDATA[') {
                     let endTagIndex = xml.slice(i + 9).indexOf(']]>');

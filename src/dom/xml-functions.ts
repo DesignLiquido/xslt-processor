@@ -37,6 +37,8 @@ export function xmlValue(node: XNode, disallowBrowserSpecificOptimization: boole
         case DOM_TEXT_NODE:
         case DOM_CDATA_SECTION_NODE:
         case DOM_ATTRIBUTE_NODE:
+        case DOM_COMMENT_NODE:
+        case DOM_PROCESSING_INSTRUCTION_NODE:
             return node.nodeValue;
         case DOM_ELEMENT_NODE:
         case DOM_DOCUMENT_NODE:
@@ -56,7 +58,14 @@ export function xmlValue(node: XNode, disallowBrowserSpecificOptimization: boole
                 }
             }
 
-            const textNodes = node.childNodes.filter((n: XNode) => n.nodeType !== DOM_ATTRIBUTE_NODE);
+            // XPath 1.0 §5.2: the string-value is the text of descendant text nodes;
+            // attributes, comments and processing instructions do not contribute.
+            const textNodes = node.childNodes.filter(
+                (n: XNode) =>
+                    n.nodeType !== DOM_ATTRIBUTE_NODE &&
+                    n.nodeType !== DOM_COMMENT_NODE &&
+                    n.nodeType !== DOM_PROCESSING_INSTRUCTION_NODE
+            );
             for (let i = 0; i < textNodes.length; ++i) {
                 ret += xmlValue(textNodes[i]);
             }

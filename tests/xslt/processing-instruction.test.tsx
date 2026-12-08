@@ -369,4 +369,33 @@ describe('xsl:processing-instruction', () => {
             'Processing instruction target cannot be "xml"'
         );
     });
+    describe('processing instructions in the source document', () => {
+        it('are nodes the processing-instruction() test selects', async () => {
+            const xml = xmlParser.xmlParse('<?xml version="1.0"?><r><?pi some data?><?other?></r>');
+            const stylesheet = xmlParser.xmlParse(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:output method="text"/>
+                <xsl:template match="/">
+                    <xsl:value-of select="count(r/processing-instruction())"/>,<xsl:value-of select="count(r/processing-instruction('pi'))"/>,<xsl:value-of select="r/processing-instruction('pi')"/>
+                </xsl:template>
+            </xsl:stylesheet>`);
+            expect(await xslt.xsltProcess(xml, stylesheet)).toBe('2,1,some data');
+        });
+
+        it('do not include the XML declaration', async () => {
+            const xml = xmlParser.xmlParse('<?xml version="1.0"?><r/>');
+            const stylesheet = xmlParser.xmlParse(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:output method="text"/>
+                <xsl:template match="/"><xsl:value-of select="count(//processing-instruction())"/></xsl:template>
+            </xsl:stylesheet>`);
+            expect(await xslt.xsltProcess(xml, stylesheet)).toBe('0');
+        });
+
+        it('are copied by an identity transform', async () => {
+            const xml = xmlParser.xmlParse('<r><?pi d?><a/></r>');
+            const stylesheet = xmlParser.xmlParse(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:template match="@*|node()"><xsl:copy><xsl:apply-templates select="@*|node()"/></xsl:copy></xsl:template>
+            </xsl:stylesheet>`);
+            expect(await xslt.xsltProcess(xml, stylesheet)).toBe('<r><?pi d?><a/></r>');
+        });
+    });
 });

@@ -11,6 +11,7 @@ import { ArrayValue } from "../values/array-value";
 import { FunctionValue } from "../values/function-value";
 import { NodeValue } from "../values";
 import { JsonToXmlConverter } from "../lib/src/expressions/json-to-xml-converter";
+import { sortInDocumentOrder } from "../lib/src/expressions/document-order";
 import { xmlValue } from "../../dom";
 import { DOM_DOCUMENT_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
 import { XsltDecimalFormatSettings } from "../../xslt/types";
@@ -94,7 +95,8 @@ export class NodeConverter {
 
         if (!('_getTextContent' in adapted)) {
             adapted._getTextContent = function() {
-                if (this.nodeType === 3 || this.nodeType === 2) { // TEXT_NODE or ATTRIBUTE_NODE
+                // TEXT, ATTRIBUTE, PROCESSING_INSTRUCTION and COMMENT nodes: their own value.
+                if (this.nodeType === 3 || this.nodeType === 2 || this.nodeType === 7 || this.nodeType === 8) {
                     return this.nodeValue || '';
                 }
                 if (!this.childNodes) return '';
@@ -228,13 +230,29 @@ export class NodeConverter {
 
         // key() function - XSLT specific
         // Signature: key(context, keyName, keyValue)
-        functions.key = (_context: XPathContext, keyName: string, keyValue: string) => {
-            const keyDef = exprContext.keys?.[keyName];
-            if (keyDef && keyDef[keyValue]) {
-                const nodeSetValue = keyDef[keyValue];
-                return nodeSetValue.nodeSetValue().map((n: XNode) => this.adaptXNode(n));
+        functions.key = (_context: XPathContext, keyName: any, keyValue: any) => {
+            const keyDef = exprContext.keys?.[String(keyName)];
+            if (!keyDef) {
+                return [];
             }
-            return [];
+
+            const lookup = (value: string): XNode[] =>
+                Object.prototype.hasOwnProperty.call(keyDef, value) ? keyDef[value].nodeSetValue() : [];
+
+            // XSLT 1.0 §12.2: a node-set argument selects the union of the
+            // nodes for the string-value of each node in it, in document order.
+            if (Array.isArray(keyValue)) {
+                const found = new Set<XNode>();
+                for (const node of keyValue) {
+                    for (const match of lookup(xmlValue(node as XNode, true))) {
+                        found.add(match);
+                    }
+                }
+                const ordered = sortInDocumentOrder(Array.from(found));
+                return ordered.map((n: XNode) => this.adaptXNode(n));
+            }
+
+            return lookup(String(keyValue)).map((n: XNode) => this.adaptXNode(n));
         };
 
         // current() function - XSLT specific

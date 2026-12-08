@@ -211,4 +211,35 @@ describe('xsl:apply-template', () => {
         // $ROOT/entity from document node finds nothing — empty body is correct XPath behavior
         assert.equal(html, '<html><body/></html>');
     });
+    describe('with xsl:sort', () => {
+        const run = async (body: string, xmlText = '<r><i n="2">b</i><i n="3">a</i><i n="1">c</i></r>') => {
+            const xmlParser = new XmlParser();
+            const xml = xmlParser.xmlParse(xmlText);
+            const stylesheet = xmlParser.xmlParse(`<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:output method="text"/>
+  <xsl:template match="/">${body}</xsl:template>
+  <xsl:template match="i"><xsl:value-of select="."/></xsl:template>
+</xsl:stylesheet>`);
+            return new Xslt().xsltProcess(xml, stylesheet);
+        };
+
+        it('orders selected nodes by text value', async () => {
+            assert.equal(await run('<xsl:apply-templates select="r/i"><xsl:sort select="."/></xsl:apply-templates>'), 'abc');
+        });
+
+        it('orders selected nodes numerically and descending', async () => {
+            assert.equal(
+                await run(
+                    '<xsl:apply-templates select="r/i"><xsl:sort select="@n" data-type="number" order="descending"/></xsl:apply-templates>',
+                    '<r><i n="1">b</i><i n="2">a</i><i n="10">c</i></r>'
+                ),
+                'cab'
+            );
+        });
+
+        it('keeps document order without xsl:sort', async () => {
+            assert.equal(await run('<xsl:apply-templates select="r/i"/>'), 'bac');
+        });
+    });
 });

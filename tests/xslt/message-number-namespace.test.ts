@@ -434,6 +434,45 @@ describe('xsl:number', () => {
         const outXmlString = await xsltClass.xsltProcess(xml, xslt);
         assert.equal(outXmlString, `<result>07-042</result>`);
     });
+    describe('format string with text around the format tokens', () => {
+        const run = async (body: string) => {
+            const xmlParser = new XmlParser();
+            const xml = xmlParser.xmlParse('<r><s><i/><i/></s><s><i/></s></r>');
+            const xslt = xmlParser.xmlParse(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:output method="text"/>
+                <xsl:template match="/">${body}</xsl:template>
+            </xsl:stylesheet>`);
+            return new Xslt().xsltProcess(xml, xslt);
+        };
+
+        it('keeps trailing text after the last token', async () => {
+            assert.equal(await run('<xsl:for-each select="r/s/i"><xsl:number format="1. "/></xsl:for-each>'), '1. 2. 1. ');
+        });
+
+        it('keeps leading and trailing text', async () => {
+            assert.equal(await run('<xsl:number value="3" format="(i) "/>'), '(iii) ');
+        });
+
+        it('uses the separator before each token for multi-level numbers', async () => {
+            assert.equal(
+                await run('<xsl:for-each select="r/s/i">[<xsl:number level="multiple" count="s|i" format="1-a"/>]</xsl:for-each>'),
+                '[1-a][1-b][2-a]'
+            );
+        });
+
+        it('reuses the last token and its separator past the last token', async () => {
+            assert.equal(await run('<xsl:number value="1" format="#1:A."/>'), '#1.');
+            assert.equal(
+                await run('<xsl:for-each select="r/s[1]/i[2]"><xsl:number level="multiple" count="r|s|i" format="1"/></xsl:for-each>'),
+                '1.1.2'
+            );
+        });
+
+        it('treats a format without alphanumerics as prefix text before 1', async () => {
+            assert.equal(await run('<xsl:number value="5" format="#"/>'), '#5');
+        });
+    });
+
 });
 
 describe('xsl:namespace-alias', () => {
