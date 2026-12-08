@@ -766,6 +766,9 @@ export class Xslt {
         const paramContext = context.clone();
         await this.xsltWithParam(paramContext, template);
         const modifiedContext = paramContext.clone(nodes);
+        // Honour <xsl:sort> children (XSLT 1.0 section 10): the selected nodes
+        // are processed in sorted order, not document order.
+        this.xsltSort(modifiedContext, template);
         // Process nodes in document order, selecting the BEST matching template for each node.
         // This is the XSLT 3.0 compliant behavior - only ONE template executes per node.
         for (let j = 0; j < modifiedContext.contextSize(); ++j) {
