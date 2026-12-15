@@ -29,4 +29,13 @@ describe('General XML', () => {
 
         assert.equal(outXmlString, xmlString);
     });
+
+    it('keeps the content after a DOCTYPE declaration', () => {
+        const xmlString = '<!DOCTYPE note SYSTEM "note.dtd"><note><to>Tove</to><from>Jani</from></note>';
+
+        const xmlParser = new XmlParser();
+        const outXmlString = xmlText(xmlParser.xmlParse(xmlString));
+
+        assert.equal(outXmlString, '<note><to>Tove</to><from>Jani</from></note>');
+    });
 });

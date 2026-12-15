@@ -173,7 +173,7 @@ export class XmlParser {
                             // Trying to implement this: https://github.com/DesignLiquido/xslt-processor/issues/30
                             const node = domCreateDTDSection(xmlDocument, dtdValue);
                             domAppendChild(parent, node);
-                            i += endTagIndex + dtdValue.length + 5;
+                            i += endTagIndex + 9;
                         }
                     } else {
                         tag = true;
@@ -327,7 +327,7 @@ export class XmlParser {
                         // Trying to implement this: https://github.com/DesignLiquido/xslt-processor/issues/30
                         const node = domCreateDTDSection(xmlDocument, dtdValue);
                         domAppendChild(parent, node);
-                        i += endTagIndex + dtdValue.length + 5;
+                        i += endTagIndex + 9;
                     }
                 } else {
                     tag = true;

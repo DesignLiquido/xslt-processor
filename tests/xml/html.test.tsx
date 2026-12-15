@@ -118,4 +118,20 @@ describe('HTML', () => {
         // console.log(outHtmlString);
         assert.ok(outHtmlString);
     });
+
+    it('keeps the content after a DOCTYPE with a public identifier', () => {
+        const htmlString =
+            '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd">' +
+            '<html><head><title>Title</title></head><body><p>Text</p></body></html>';
+
+        const xmlParser = new XmlParser();
+        const outHtmlString = xmlText(xmlParser.xmlParse(htmlString), {
+            cData: true,
+            selfClosingTags: false,
+            escape: true,
+            outputMethod: 'html'
+        });
+
+        assert.equal(outHtmlString, '<html><head><title>Title</title></head><body><p>Text</p></body></html>');
+    });
 });
