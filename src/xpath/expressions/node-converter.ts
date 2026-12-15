@@ -236,8 +236,12 @@ export class NodeConverter {
                 return [];
             }
 
-            const lookup = (value: string): XNode[] =>
-                Object.prototype.hasOwnProperty.call(keyDef, value) ? keyDef[value].nodeSetValue() : [];
+            const lookup = (value: string): XNode[] => {
+                if (!Object.prototype.hasOwnProperty.call(keyDef, value)) {
+                    return [];
+                }
+                return keyDef[value].nodeSetValue();
+            };
 
             // XSLT 1.0 §12.2: a node-set argument selects the union of the
             // nodes for the string-value of each node in it, in document order.
