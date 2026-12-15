@@ -156,7 +156,7 @@ export class XmlParser {
                 if (char === '<') {
                     let text = htmlText.slice(start, i);
                     if (text && parent !== root) {
-                        domAppendChild(parent, domCreateTextNode(xmlDocument, text));
+                        domAppendChild(parent, domCreateTextNode(xmlDocument, htmlEntityDecode(text)));
                     }
                     if (htmlText.slice(i + 1, i + 4) === '!--') {
                         let endTagIndex = htmlText.slice(i + 4).indexOf('-->');

@@ -1,5 +1,6 @@
 import assert from 'assert';
 import { XmlParser, xmlText } from "../../src/dom";
+import { Xslt } from "../../src/xslt";
 
 describe('HTML', () => {
     it('Trivial', () => {
@@ -133,5 +134,34 @@ describe('HTML', () => {
         });
 
         assert.equal(outHtmlString, '<html><head><title>Title</title></head><body><p>Text</p></body></html>');
+    });
+
+    it('decodes character references in text', () => {
+        const htmlString = '<!DOCTYPE html><html><body><p>Fish &amp; chips &lt;3 &copy;</p></body></html>';
+
+        const xmlParser = new XmlParser();
+        const outHtmlString = xmlText(xmlParser.xmlParse(htmlString), {
+            cData: true,
+            selfClosingTags: false,
+            escape: true,
+            outputMethod: 'html'
+        });
+
+        assert.equal(outHtmlString, '<html><body><p>Fish &amp; chips &lt;3 \u{A9}</p></body></html>');
+    });
+
+    it('gives the decoded text as the string value in XSLT', async () => {
+        const htmlString = '<!DOCTYPE html><html><body><p>Fish &amp; chips &lt;3 &copy;</p></body></html>';
+        const xsltString =
+            '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+            '<xsl:output method="text"/>' +
+            '<xsl:template match="/"><xsl:value-of select="//p"/></xsl:template>' +
+            '</xsl:stylesheet>';
+
+        const xmlParser = new XmlParser();
+        const xsltClass = new Xslt({ outputMethod: 'text' });
+        const output = await xsltClass.xsltProcess(xmlParser.xmlParse(htmlString), xmlParser.xmlParse(xsltString));
+
+        assert.equal(output, 'Fish & chips <3 \u{A9}');
     });
 });
