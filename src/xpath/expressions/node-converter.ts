@@ -30,8 +30,9 @@ export class NodeConverter {
         // Use XNode directly - it's compatible enough with XPathNode
         const xpathNode = this.adaptXNode(currentNode);
 
-        // Convert all nodes in the node list (needed for 'self-and-siblings' axis)
-        const nodeList = exprContext.nodeList.map(node => this.adaptXNode(node));
+        // The node list is only read by the 'self-and-siblings' axis, which returns its nodes
+        // as they are. Adapting all of them here would take quadratic time for long lists.
+        const nodeList = exprContext.nodeList as unknown as XPathNode[];
 
         // Build extensions object to pass through XSLT-specific context data
         const extensions: Record<string, any> = {};

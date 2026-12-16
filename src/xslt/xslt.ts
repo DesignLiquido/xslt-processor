@@ -727,8 +727,8 @@ export class Xslt {
     protected async xsltApplyTemplates(context: ExprContext, template: XNode, output?: XNode) {
         const select = xmlGetAttribute(template, 'select');
         const nodes: XNode[] = select
-        ? this.xPath.xPathEval(select, context).nodeSetValue()
-        : context.nodeList[context.position].childNodes;
+        ? this.removeStrippedWhitespace(this.xPath.xPathEval(select, context).nodeSetValue())
+        : this.getChildNodesToProcess(context.nodeList[context.position]);
 
         const onEmpty = this.findConditionalChild(template, 'on-empty');
         const onNonEmpty = this.findConditionalChild(template, 'on-non-empty');
@@ -808,7 +808,11 @@ export class Xslt {
                     }
 
                     try {
-                        await this.xsltChildNodes(textNodeContext, textSelection.selectedTemplate, output);
+                        await this.xsltChildNodes(
+                            this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
+                            textSelection.selectedTemplate,
+                            output
+                        );
                     } finally {
                         this.currentTemplateStack.pop();
                         this.currentOverrideContext = previousOverrideContext;
@@ -864,7 +868,11 @@ export class Xslt {
                     }
 
                     try {
-                        await this.xsltChildNodes(clonedContext, selection.selectedTemplate, output);
+                        await this.xsltChildNodes(
+                            this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
+                            selection.selectedTemplate,
+                            output
+                        );
                     } finally {
                         this.currentTemplateStack.pop();
                         this.currentOverrideContext = previousOverrideContext;
@@ -874,9 +882,7 @@ export class Xslt {
                     // The built-in template for elements recursively applies templates to children
                     if (currentNode.nodeType === DOM_ELEMENT_NODE && currentNode.childNodes && currentNode.childNodes.length > 0) {
                         // Filter out attribute nodes and recursively apply templates
-                        const childNodes = currentNode.childNodes.filter(
-                            (n: XNode) => n.nodeType !== DOM_ATTRIBUTE_NODE
-                        );
+                        const childNodes = this.getChildNodesToProcess(currentNode);
                         // Process children using the same logic as the main loop
                         for (let k = 0; k < childNodes.length; ++k) {
                             const childNode = childNodes[k];
@@ -892,7 +898,11 @@ export class Xslt {
                                     this.warningsCallback
                                 );
                                 if (textSelection.selectedTemplate) {
-                                    await this.xsltChildNodes(textContext, textSelection.selectedTemplate, output);
+                                    await this.xsltChildNodes(
+                                        this.createTemplateContext(paramContext, childNodes, k),
+                                        textSelection.selectedTemplate,
+                                        output
+                                    );
                                 } else {
                                     // Built-in text template: copy text
                                     this.commonLogicTextNode(textContext, childNode, output);
@@ -921,7 +931,11 @@ export class Xslt {
                                     });
 
                                     try {
-                                        await this.xsltChildNodes(childContext, childSelection.selectedTemplate, output);
+                                        await this.xsltChildNodes(
+                                            this.createTemplateContext(paramContext, childNodes, k),
+                                            childSelection.selectedTemplate,
+                                            output
+                                        );
                                     } finally {
                                         this.currentTemplateStack.pop();
                                     }
@@ -942,6 +956,46 @@ export class Xslt {
     }
 
     /**
+     * Returns the nodes processed by `<xsl:apply-templates/>` without a `select`,
+     * and by the built-in template for elements: the children of the given node.
+     * Attributes are stored in `childNodes`, but they are not children.
+     * @param node The parent node.
+     * @returns The child nodes, in document order.
+     */
+    private getChildNodesToProcess(node: XNode): XNode[] {
+        return this.removeStrippedWhitespace(
+            node.childNodes.filter(
+                (n: XNode) => n.nodeType !== DOM_ATTRIBUTE_NODE && n.nodeName !== '#dtd-section'
+            )
+        );
+    }
+
+    /**
+     * Removes the whitespace-only text nodes stripped by `xsl:strip-space`, so that
+     * they don't count for `position()` and `last()`.
+     * @param nodes The nodes to filter.
+     * @returns The nodes that are not stripped.
+     */
+    private removeStrippedWhitespace(nodes: XNode[]): XNode[] {
+        return nodes.filter((n: XNode) => n.nodeType !== DOM_TEXT_NODE || !this.shouldStripWhitespaceNode(n));
+    }
+
+    /**
+     * Creates the context in which the template chosen for a node is executed. The
+     * list being processed is its current node list (XSLT 1.0 section 5.1), so
+     * `position()` and `last()` refer to that list.
+     * @param context The context to clone.
+     * @param nodes The list of nodes being processed.
+     * @param position The index of the current node in the list.
+     * @returns The new context.
+     */
+    private createTemplateContext(context: ExprContext, nodes: XNode[], position: number): ExprContext {
+        const templateContext = context.clone(nodes, position);
+        templateContext.inApplyTemplates = true;
+        return templateContext;
+    }
+
+    /**
      * Helper method to apply the built-in template for elements.
      * The built-in template recursively applies templates to children.
      */
@@ -956,11 +1010,10 @@ export class Xslt {
             return;
         }
 
-        const childNodes = node.childNodes.filter(
-            (n: XNode) => n.nodeType !== DOM_ATTRIBUTE_NODE && n.nodeName !== '#dtd-section'
-        );
+        const childNodes = this.getChildNodesToProcess(node);
 
-        for (const childNode of childNodes) {
+        for (let i = 0; i < childNodes.length; ++i) {
+            const childNode = childNodes[i];
             if (childNode.nodeType === DOM_TEXT_NODE) {
                 // Check for text-matching templates first
                 const textContext = paramContext.clone([childNode], 0);
@@ -979,7 +1032,11 @@ export class Xslt {
                         this.currentOverrideContext = overrideContext;
                     }
                     try {
-                        await this.xsltChildNodes(textContext, textSelection.selectedTemplate, output);
+                        await this.xsltChildNodes(
+                            this.createTemplateContext(paramContext, childNodes, i),
+                            textSelection.selectedTemplate,
+                            output
+                        );
                     } finally {
                         this.currentOverrideContext = previousOverrideContext;
                     }
@@ -1017,7 +1074,11 @@ export class Xslt {
                     }
 
                     try {
-                        await this.xsltChildNodes(childContext, childSelection.selectedTemplate, output);
+                        await this.xsltChildNodes(
+                            this.createTemplateContext(paramContext, childNodes, i),
+                            childSelection.selectedTemplate,
+                            output
+                        );
                     } finally {
                         this.currentTemplateStack.pop();
                         this.currentOverrideContext = previousOverrideContext;

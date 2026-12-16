@@ -242,4 +242,83 @@ describe('xsl:apply-template', () => {
             assert.equal(await run('<xsl:apply-templates select="r/i"/>'), 'bac');
         });
     });
+
+    describe('position() and last() in the applied template', () => {
+        const transform = async (xmlString: string, stylesheetBody: string) => {
+            const xsltString = `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+              <xsl:output method="text"/>
+              ${stylesheetBody}
+            </xsl:stylesheet>`;
+
+            const xmlParser = new XmlParser();
+            return new Xslt({ outputMethod: 'text' }).xsltProcess(
+                xmlParser.xmlParse(xmlString),
+                xmlParser.xmlParse(xsltString)
+            );
+        };
+
+        const xmlString = `<list type="letters">
+          <item>b</item>
+          <item>c</item>
+          <item>a</item>
+        </list>`;
+
+        const itemTemplate = `<xsl:template match="item">
+          <xsl:value-of select="concat(position(), '/', last(), '=', .)"/>
+          <xsl:if test="position() != last()">, </xsl:if>
+        </xsl:template>`;
+
+        it('refer to the selected nodes', async () => {
+            const output = await transform(
+                xmlString,
+                `<xsl:template match="/"><xsl:apply-templates select="list/item"/></xsl:template>${itemTemplate}`
+            );
+
+            assert.equal(output, '1/3=b, 2/3=c, 3/3=a');
+        });
+
+        it('follow the order of xsl:sort', async () => {
+            const output = await transform(
+                xmlString,
+                `<xsl:template match="/">
+                  <xsl:apply-templates select="list/item"><xsl:sort select="."/></xsl:apply-templates>
+                </xsl:template>${itemTemplate}`
+            );
+
+            assert.equal(output, '1/3=a, 2/3=b, 3/3=c');
+        });
+
+        it('count the child nodes when there is no select attribute', async () => {
+            const body = `<xsl:template match="/list"><xsl:apply-templates/></xsl:template>${itemTemplate}`;
+
+            // The four whitespace-only text nodes are children too, unless they are stripped.
+            assert.equal(await transform(xmlString, body), '2/7=b, 4/7=c, 6/7=a, ');
+            assert.equal(
+                await transform(xmlString, `<xsl:strip-space elements="list"/>${body}`),
+                '1/3=b, 2/3=c, 3/3=a'
+            );
+        });
+
+        it('count the child nodes when the built-in template processes the parent', async () => {
+            const output = await transform(
+                `<root><list type="letters"><item>b</item><item>c</item></list></root>`,
+                `<xsl:template match="/"><xsl:apply-templates/></xsl:template>${itemTemplate}`
+            );
+
+            assert.equal(output, '1/2=b, 2/2=c');
+        });
+
+        it('are available in templates for text nodes and in called templates', async () => {
+            const output = await transform(
+                xmlString,
+                `<xsl:template match="/"><xsl:apply-templates select="list/item/text()"/></xsl:template>
+                <xsl:template match="text()">
+                  <xsl:call-template name="separator"/><xsl:value-of select="."/>
+                </xsl:template>
+                <xsl:template name="separator"><xsl:if test="position() &gt; 1">-</xsl:if></xsl:template>`
+            );
+
+            assert.equal(output, 'b-c-a');
+        });
+    });
 });
