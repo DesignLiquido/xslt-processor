@@ -46,4 +46,23 @@ export class Expression {
         const result = this.xpathExpression.evaluate(xpathContext);
         return this.nodeConverter.wrapResult(result, context);
     }
+
+    /**
+     * Evaluate the expression and return its result as a sequence of items,
+     * without collapsing it into a single value the way `evaluate` does.
+     * Nodes come back as `XNode`s; atomic values, maps, arrays and functions
+     * come back as they are.
+     */
+    evaluateSequence(context: ExprContext): any[] {
+        const xpathContext = this.nodeConverter.exprContextToXPathContext(context);
+        const result: any = this.xpathExpression.evaluate(xpathContext);
+        if (result === null || result === undefined) {
+            return [];
+        }
+        const items = Array.isArray(result) ? result : [result];
+        return items.map((item) => ((item !== null && typeof item === 'object' && typeof item.nodeType === 'number')
+                ? this.nodeConverter.xPathNodeToXNode(item)
+                : item)
+        );
+    }
 }
