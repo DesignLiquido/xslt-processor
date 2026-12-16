@@ -84,6 +84,20 @@ export class XPath {
     }
 
     /**
+     * Parse and evaluate an XPath expression, returning its result as a
+     * sequence of items (see `Expression.evaluateSequence`).
+     * @param select The XPath expression string.
+     * @param context The expression context.
+     */
+    xPathEvalSequence(select: string, context: ExprContext): any[] {
+        const version = (context.xsltVersion as XPathVersion) || '1.0';
+        const effectiveVersion = version === '3.0' ? '3.1' : version;
+
+        const expression = this.xPathParse(select, undefined, effectiveVersion);
+        return expression.evaluateSequence(context);
+    }
+
+    /**
      * Sort nodes in context according to sort specifications.
      * @param context The expression context with nodes to sort.
      * @param sort Array of sort specifications.

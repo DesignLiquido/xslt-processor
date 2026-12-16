@@ -655,7 +655,7 @@ export class Xslt {
                     this.xsltText(context, template, output);
                     break;
                 case 'value-of':
-                    this.xsltValueOf(context, template, output);
+                    await this.xsltValueOf(context, template, output);
                     break;
                 case 'variable':
                     await this.xsltVariable(context, template, true);
@@ -4224,33 +4224,158 @@ export class Xslt {
         }
     }
 
-    protected xsltValueOf(context: ExprContext, template: XNode, output?: XNode) {
+    /**
+     * Implements `xsl:value-of`.
+     *
+     * XSLT 1.0: the string value of the `select` expression, which for a
+     * node-set is the string value of its first node.
+     *
+     * XSLT 2.0+ (section 11.4.2 of the XSLT 2.0 spec): every item of the
+     * sequence, from `select` or from the element's content, is converted to a
+     * string, and the strings are joined with `separator`. The separator
+     * defaults to a single space with `select`, and to an empty string with
+     * content.
+     *
+     * @param context The expression context.
+     * @param template The `xsl:value-of` element.
+     * @param output The output node.
+     */
+    protected async xsltValueOf(context: ExprContext, template: XNode, output?: XNode) {
         const select = xmlGetAttribute(template, 'select');
-        const current = context.nodeList[context.position];
+        const value = context.xsltVersion === '1.0' || !context.xsltVersion
+            ? this.valueOf10(context, select)
+            : await this.valueOf20(context, template, select);
 
-        // First try evaluating in the current context. If that returns an
-        // empty result and the current node is the document node, try again
-        // evaluating against the document element (fallback), which helps
-        // with some templates written to expect either form.
-        let attribute = this.xPath.xPathEval(select, context);
-        if (
-            current &&
-            current.nodeName === '#document' &&
-            (attribute.stringValue() === '' || (attribute instanceof NodeSetValue && attribute.nodeSetValue().length === 0))
-        ) {
-            const docChild = current.childNodes.find((c: XNode) => c.nodeName !== '#dtd-section');
-            if (docChild) {
-                const fallbackContext = context.clone([docChild], 0);
-                attribute = this.xPath.xPathEval(select, fallbackContext);
-            }
-        }
-
-        const value = attribute.stringValue();
         const node = domCreateTextNode(this.outputDocument, value);
+        // XSLT 1.0 section 16.4: disable-output-escaping is an attribute of
+        // xsl:value-of as well as xsl:text.
+        if (xmlGetAttribute(template, 'disable-output-escaping') === 'yes') {
+            node.escape = false;
+        }
         // Set siblingPosition to preserve insertion order during serialization
         const targetOutput = output || this.outputDocument;
         node.siblingPosition = targetOutput.childNodes.length;
         targetOutput.appendChild(node);
+    }
+
+    /**
+     * The XSLT 1.0 value of an `xsl:value-of`: the string value of `select`.
+     */
+    private valueOf10(context: ExprContext, select: string): string {
+        if (!select) {
+            throw new Error('XTSE0010: xsl:value-of requires a select attribute in XSLT 1.0.');
+        }
+
+        return this.evaluateFromDocumentElementIfEmpty(
+            context,
+            (ctx) => this.xPath.xPathEval(select, ctx),
+            (result) => result.stringValue() === '' ||
+                (result instanceof NodeSetValue && result.nodeSetValue().length === 0)
+        ).stringValue();
+    }
+
+    /**
+     * The XSLT 2.0+ value of an `xsl:value-of`: every item of the sequence,
+     * as a string, joined with the separator.
+     */
+    private async valueOf20(context: ExprContext, template: XNode, select: string): Promise<string> {
+        const separatorAttribute = xmlGetAttribute(template, 'separator');
+        const separator = separatorAttribute === undefined || separatorAttribute === null
+            ? undefined
+            : this.xsltAttributeValue(separatorAttribute, context);
+        const hasContent = template.childNodes.some((child) => child.nodeType !== DOM_ATTRIBUTE_NODE);
+
+        if (select) {
+            if (hasContent) {
+                throw new Error('XTSE0870: xsl:value-of must not have both a select attribute and content.');
+            }
+
+            const items = this.evaluateFromDocumentElementIfEmpty(
+                context,
+                (ctx) => this.xPath.xPathEvalSequence(select, ctx),
+                (result) => result.length === 0
+            );
+            return items.map((item) => this.itemToString(item)).join(separator ?? ' ');
+        }
+
+        // No select: the value comes from the content. Adjacent text nodes
+        // make up a single item, and zero-length ones are dropped.
+        const fragment = domCreateDocumentFragment(this.outputDocument);
+        await this.xsltChildNodes(context, template, fragment);
+
+        const strings: string[] = [];
+        let previousWasText = false;
+        for (const child of fragment.childNodes) {
+            if (child.nodeType === DOM_ATTRIBUTE_NODE) {
+                continue;
+            }
+            const isText = child.nodeType === DOM_TEXT_NODE;
+            const text = xmlValue(child);
+            if (isText && previousWasText) {
+                strings[strings.length - 1] += text;
+            } else {
+                strings.push(text);
+            }
+            previousWasText = isText;
+        }
+
+        return strings.filter((s) => s !== '').join(separator ?? '');
+    }
+
+    /**
+     * Evaluates `evaluate` in the current context. If the result is empty and
+     * the current node is the document node, evaluates it again against the
+     * document element, which helps with templates written to expect either
+     * form.
+     */
+    private evaluateFromDocumentElementIfEmpty<T>(
+        context: ExprContext,
+        evaluate: (ctx: ExprContext) => T,
+        isEmpty: (result: T) => boolean
+    ): T {
+        const result = evaluate(context);
+        const current = context.nodeList[context.position];
+        if (!current || current.nodeName !== '#document' || !isEmpty(result)) {
+            return result;
+        }
+
+        const docChild = current.childNodes.find((c: XNode) => c.nodeName !== '#dtd-section');
+        return docChild ? evaluate(context.clone([docChild], 0)) : result;
+    }
+
+    /**
+     * Converts an item of an XPath 2.0+ sequence to a string: a node gives
+     * its string value, an array the strings of its members, and an atomic
+     * value its canonical lexical form.
+     */
+    private itemToString(item: any): string {
+        if (item instanceof XNode) {
+            return xmlValue(item);
+        }
+        if (Array.isArray(item)) {
+            return item.map((member) => this.itemToString(member)).join(' ');
+        }
+        if (item !== null && typeof item === 'object' && (item as any).__isArray) {
+            return ((item as any).members ?? [])
+                .map((member: any) => this.itemToString(member))
+                .join(' ');
+        }
+        if (typeof item === 'boolean') {
+            return item ? 'true' : 'false';
+        }
+        if (typeof item === 'number') {
+            if (Number.isNaN(item)) {
+                return 'NaN';
+            }
+            if (item === Infinity) {
+                return 'INF';
+            }
+            if (item === -Infinity) {
+                return '-INF';
+            }
+            return String(item);
+        }
+        return item === null || item === undefined ? '' : String(item);
     }
 
     /**
