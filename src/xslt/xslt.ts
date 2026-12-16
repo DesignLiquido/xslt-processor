@@ -4247,6 +4247,11 @@ export class Xslt {
 
         const value = attribute.stringValue();
         const node = domCreateTextNode(this.outputDocument, value);
+        // XSLT 1.0 section 16.4: disable-output-escaping is an attribute of
+        // xsl:value-of as well as xsl:text.
+        if (xmlGetAttribute(template, 'disable-output-escaping') === 'yes') {
+            node.escape = false;
+        }
         // Set siblingPosition to preserve insertion order during serialization
         const targetOutput = output || this.outputDocument;
         node.siblingPosition = targetOutput.childNodes.length;
