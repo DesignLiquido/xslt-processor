@@ -126,6 +126,17 @@ describe('xsl:value-of', () => {
             );
         });
 
+        it('joins a comma sequence in XSLT 2.0', async () => {
+            assert.equal(await transform('2.0', '<xsl:value-of select="(1, 2, 3)" separator="-"/>'), '<r>1-2-3</r>');
+        });
+
+        it('joins the results of a function call step', async () => {
+            assert.equal(
+                await transform('2.0', '<xsl:value-of select="root/a/string()" separator="+"/>'),
+                '<r>1+2+3</r>'
+            );
+        });
+
         it('outputs nothing for the empty sequence', async () => {
             assert.equal(await transform('2.0', '<xsl:value-of select="()"/>'), '<r></r>');
         });
