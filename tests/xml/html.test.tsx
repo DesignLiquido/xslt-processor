@@ -164,4 +164,49 @@ describe('HTML', () => {
 
         assert.equal(output, 'Fish & chips <3 \u{A9}');
     });
+
+    it('does not put the content after a void element inside it', async () => {
+        const htmlString =
+            '<!DOCTYPE html><html><body>' +
+            '<p>Line 1<br>Line 2</p>' +
+            '<p><img src="a.png" alt="A"> Caption</p>' +
+            '<form><input type="text" name="q"><button>Go</button></form>' +
+            '<p><img src="b.png"></img>End</p>' +
+            '</body></html>';
+        const xsltString =
+            '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+            '<xsl:output method="html"/>' +
+            '<xsl:template match="/"><xsl:copy-of select="/html/body"/></xsl:template>' +
+            '</xsl:stylesheet>';
+
+        const xmlParser = new XmlParser();
+        const xsltClass = new Xslt();
+        const output = await xsltClass.xsltProcess(xmlParser.xmlParse(htmlString), xmlParser.xmlParse(xsltString));
+
+        assert.equal(
+            output,
+            '<body>' +
+                '<p>Line 1<br>Line 2</p>' +
+                '<p><img src="a.png" alt="A"> Caption</p>' +
+                '<form><input type="text" name="q"><button>Go</button></form>' +
+                '<p><img src="b.png">End</p>' +
+                '</body>'
+        );
+    });
+
+    it('keeps the elements after a void element as its siblings, in any case', async () => {
+        const htmlString =
+            '<!DOCTYPE html><html><body><p>Line 1<br>Line 2</p><p>Line 3<BR>Line 4</p><p>Line 5</p></body></html>';
+        const xsltString =
+            '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+            '<xsl:output method="text"/>' +
+            '<xsl:template match="/"><xsl:value-of select="count(/html/body/p)"/></xsl:template>' +
+            '</xsl:stylesheet>';
+
+        const xmlParser = new XmlParser();
+        const xsltClass = new Xslt({ outputMethod: 'text' });
+        const output = await xsltClass.xsltProcess(xmlParser.xmlParse(htmlString), xmlParser.xmlParse(xsltString));
+
+        assert.equal(output, '3');
+    });
 });
