@@ -473,6 +473,7 @@ export class Xslt {
                 case 'copy':
                     node = this.xsltCopy(output || this.outputDocument, context.nodeList[context.position]);
                     if (node) {
+                        await this.applyAttributeSets(context, node, xmlGetAttribute(template, 'use-attribute-sets'));
                         await this.xsltChildNodes(context, template, node);
                     }
                     break;
@@ -5128,18 +5129,23 @@ export class Xslt {
                     }
                 }
 
-                // Apply attribute sets from use-attribute-sets attribute on literal elements
+                // Apply attribute sets from the xsl:use-attribute-sets attribute on literal elements
+                // (XSLT 1.0 section 7.1.4). The name without a prefix is accepted too.
                 const useAttributeSetsAttr = template.childNodes.find(
-                    (a: XNode) => a?.nodeType === DOM_ATTRIBUTE_NODE && a.nodeName === 'use-attribute-sets'
+                    (a: XNode) => a?.nodeType === DOM_ATTRIBUTE_NODE &&
+                        (a.nodeName === 'use-attribute-sets' ||
+                            this.isXsltElement(a, 'use-attribute-sets'))
                 );
                 if (useAttributeSetsAttr) {
                     await this.applyAttributeSets(elementContext, newNode, useAttributeSetsAttr.nodeValue);
                 }
 
-                await this.xsltChildNodes(elementContext, template, newNode);
-
+                // Attributes in the XSLT namespace are instructions to the processor,
+                // so they are not written to the output (XSLT 1.0 section 7.1.1).
                 const templateAttributes = template.childNodes.filter(
-                    (a: XNode) => a?.nodeType === DOM_ATTRIBUTE_NODE && a.nodeName !== 'use-attribute-sets'
+                    (a: XNode) => a?.nodeType === DOM_ATTRIBUTE_NODE &&
+                        a.nodeName !== 'use-attribute-sets' &&
+                        !this.isXsltElement(a)
                 );
                 for (const attribute of templateAttributes) {
                     const name = attribute.nodeName;
@@ -5155,6 +5161,10 @@ export class Xslt {
                         }
                     }
                 }
+
+                // The content comes last: an xsl:attribute in it replaces an attribute with
+                // the same name that is already on the element (XSLT 1.0 section 7.1.3).
+                await this.xsltChildNodes(elementContext, template, newNode);
 
                 break;
             default:
