@@ -94,7 +94,7 @@ export class NodeConverter {
         }
 
         if (!('_getTextContent' in adapted)) {
-            adapted._getTextContent = function() {
+            adapted._getTextContent = function _getTextContent() {
                 // TEXT, ATTRIBUTE, PROCESSING_INSTRUCTION and COMMENT nodes: their own value.
                 if (this.nodeType === 3 || this.nodeType === 2 || this.nodeType === 7 || this.nodeType === 8) {
                     return this.nodeValue || '';
@@ -102,10 +102,11 @@ export class NodeConverter {
                 if (!this.childNodes) return '';
                 let text = '';
                 for (const child of this.childNodes) {
-                    if (child.nodeType === 3) {
+                    if (child.nodeType === 3 || child.nodeType === 4) {
                         text += child.nodeValue || '';
                     } else if (child.nodeType === 1) {
-                        text += this._getTextContent.call(child);
+                        // Recurse through the function itself: `child` may never have been adapted.
+                        text += _getTextContent.call(child);
                     }
                 }
                 return text;
