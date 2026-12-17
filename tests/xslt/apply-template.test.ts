@@ -320,5 +320,15 @@ describe('xsl:apply-template', () => {
 
             assert.equal(output, 'b-c-a');
         });
+
+        it('include whitespace-only text nodes that are not stripped', async () => {
+            const body = `<xsl:template match="/list"><xsl:apply-templates/></xsl:template>
+                <xsl:template match="item"><xsl:value-of select="."/></xsl:template>
+                <xsl:template match="text()[not(normalize-space())]">[<xsl:value-of select="position()"/>]</xsl:template>`;
+
+            // A text() template runs for each whitespace-only child, as the built-in template does.
+            assert.equal(await transform(xmlString, body), '[1]b[3]c[5]a[7]');
+            assert.equal(await transform(xmlString, `<xsl:strip-space elements="list"/>${body}`), 'bca');
+        });
     });
 });

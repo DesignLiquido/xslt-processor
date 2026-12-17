@@ -771,12 +771,8 @@ export class Xslt {
             const currentNode = modifiedContext.nodeList[j];
             // Handle text nodes - check for templates matching text() first (per XSLT 1.0 spec)
             if (currentNode.nodeType === DOM_TEXT_NODE) {
-                // Check if this whitespace-only text node should be stripped
-                if (!this.xsltPassText(currentNode)) {
-                    // Skip whitespace-only text nodes in apply-templates
-                    continue;
-                }
-
+                // Whitespace stripped by xsl:strip-space is already out of the list;
+                // any other whitespace-only text node is processed like other text.
                 // Check if there's a template matching text() nodes
                 const textNodeContext = paramContext.clone([currentNode], 0);
                 textNodeContext.inApplyTemplates = true;
@@ -881,72 +877,8 @@ export class Xslt {
                 } else {
                     // No matching template found - apply built-in template for elements
                     // The built-in template for elements recursively applies templates to children
-                    if (currentNode.nodeType === DOM_ELEMENT_NODE && currentNode.childNodes && currentNode.childNodes.length > 0) {
-                        // Filter out attribute nodes and recursively apply templates
-                        const childNodes = this.getChildNodesToProcess(currentNode);
-                        // Process children using the same logic as the main loop
-                        for (let k = 0; k < childNodes.length; ++k) {
-                            const childNode = childNodes[k];
-                            if (childNode.nodeType === DOM_TEXT_NODE) {
-                                // Check for text-matching templates first
-                                const textContext = paramContext.clone([childNode], 0);
-                                textContext.inApplyTemplates = true;
-                                const textSelection = selectBestTemplate(
-                                    expandedTemplates,
-                                    textContext,
-                                    this.matchResolver,
-                                    this.xPath,
-                                    this.warningsCallback
-                                );
-                                if (textSelection.selectedTemplate) {
-                                    await this.xsltChildNodes(
-                                        this.createTemplateContext(paramContext, childNodes, k),
-                                        textSelection.selectedTemplate,
-                                        output
-                                    );
-                                } else {
-                                    // Built-in text template: copy text
-                                    this.commonLogicTextNode(textContext, childNode, output);
-                                }
-                            } else {
-                                // For element nodes, recursively select best template
-                                const childContext = paramContext.clone([childNode], 0);
-                                childContext.inApplyTemplates = true;
-                                const childSelection = selectBestTemplate(
-                                    expandedTemplates,
-                                    childContext,
-                                    this.matchResolver,
-                                    this.xPath,
-                                    this.warningsCallback
-                                );
-                                if (childSelection.selectedTemplate) {
-                                    const childMetadata = this.templateSourceMap.get(childSelection.selectedTemplate);
-                                    const childMatchPattern = xmlGetAttribute(childSelection.selectedTemplate, 'match');
-                                    const childModeAttr = xmlGetAttribute(childSelection.selectedTemplate, 'mode');
-
-                                    this.currentTemplateStack.push({
-                                        template: childSelection.selectedTemplate,
-                                        stylesheetDepth: childMetadata?.importDepth ?? 0,
-                                        mode: childModeAttr || effectiveMode,
-                                        match: childMatchPattern
-                                    });
-
-                                    try {
-                                        await this.xsltChildNodes(
-                                            this.createTemplateContext(paramContext, childNodes, k),
-                                            childSelection.selectedTemplate,
-                                            output
-                                        );
-                                    } finally {
-                                        this.currentTemplateStack.pop();
-                                    }
-                                } else if (childNode.nodeType === DOM_ELEMENT_NODE) {
-                                    // Recursively apply built-in template to this element's children
-                                    // Use a helper to avoid deep code duplication
-                                    await this.applyBuiltInTemplate(childNode, expandedTemplates, effectiveMode, paramContext, output);
-                                }
-                            }
-                        }
+                    if (currentNode.nodeType === DOM_ELEMENT_NODE) {
+                        await this.applyBuiltInTemplate(currentNode, expandedTemplates, effectiveMode, paramContext, output);
                     } else if (currentNode.nodeType === DOM_TEXT_NODE) {
                         // Built-in template for text nodes: copy text content
                         this.commonLogicTextNode(clonedContext, currentNode, output);

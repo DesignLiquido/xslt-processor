@@ -32,6 +32,9 @@ export class NodeConverter {
 
         // The node list is only read by the 'self-and-siblings' axis, which returns its nodes
         // as they are. Adapting all of them here would take quadratic time for long lists.
+        // These nodes are NOT adapted: they may lack `textContent`, `attributes` and
+        // `getAttribute`. Anything that reads the node list for more than identity and
+        // `nodeType` must call `adaptXNode` on each node it uses.
         const nodeList = exprContext.nodeList as unknown as XPathNode[];
 
         // Build extensions object to pass through XSLT-specific context data
