@@ -247,18 +247,16 @@ function isXmlWhitespaceOnly(text: string): boolean {
 }
 
 /**
- * Whether a node contributes no output to the serialized result. This mirrors
- * the skip condition applied to text nodes in `xmlTransformedTextRecursive`:
- * a text node produces nothing when it has no value, or when it's
- * whitespace-only and wasn't created by `xsl:text`.
+ * Whether a node is an empty text node, or a whitespace-only text node that
+ * wasn't created by `xsl:text`. Such a node may be left out where the output is
+ * indented, and everywhere when `stripWhitespaceOutput` is set.
  * @param node The node to check.
  */
-function xmlProducesNoOutput(node: XNode): boolean {
+function xmlIsIgnorableWhitespace(node: XNode): boolean {
     if (node.nodeType !== DOM_TEXT_NODE) {
         return false;
     }
-    const isFromXslText = node.fromXslText === true;
-    return !(node.nodeValue && (isFromXslText || !isXmlWhitespaceOnly(node.nodeValue)));
+    return !node.nodeValue || (node.fromXslText !== true && isXmlWhitespaceOnly(node.nodeValue));
 }
 
 /**
@@ -272,7 +270,7 @@ function xmlProducesNoOutput(node: XNode): boolean {
  * @param childNodes The non-attribute child nodes of an element.
  */
 function xmlShouldIndentChildren(childNodes: XNode[]): boolean {
-    const significantChildren = childNodes.filter((child) => !xmlProducesNoOutput(child));
+    const significantChildren = childNodes.filter((child) => !xmlIsIgnorableWhitespace(child));
     if (significantChildren.length === 0) {
         return false;
     }
@@ -295,10 +293,9 @@ function xmlTransformedTextRecursive(node: XNode, buffer: string[], options: Xml
     const nodeType = node.nodeType
     const nodeValue = node.nodeValue;
     if (nodeType === DOM_TEXT_NODE) {
-        // For text nodes created by xsl:text, don't trim whitespace
-        // For other text nodes, skip whitespace-only ones
-        const isFromXslText = node.fromXslText === true;
-        if (node.nodeValue && (isFromXslText || !isXmlWhitespaceOnly(node.nodeValue))) {
+        // Whitespace-only text is written, as the standard requires, unless the
+        // `stripWhitespaceOutput` option asks for the behaviour before version 6.
+        if (node.nodeValue && !(options.stripWhitespaceOutput && xmlIsIgnorableWhitespace(node))) {
             const finalText =
                 node.escape && options.escape ? xmlEscapeText(node.nodeValue) : node.nodeValue;
             buffer.push(finalText);
@@ -431,9 +428,12 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
             xmlShouldIndentChildren(childNodes);
         for (let i = 0; i < childNodes.length; ++i) {
             const child = childNodes[i];
-            // Skip the indent prefix before nodes that produce no output (e.g.
-            // ignorable whitespace-only text), so they don't leave blank lines.
-            if (indentChildren && !xmlProducesNoOutput(child)) {
+            if (indentChildren) {
+                // The indentation replaces whitespace-only text between the children,
+                // so that text is dropped rather than leaving blank lines.
+                if (xmlIsIgnorableWhitespace(child)) {
+                    continue;
+                }
                 buffer.push('\n' + INDENT_UNIT.repeat(depth + 1));
             }
             xmlTransformedTextRecursive(child, buffer, options, depth + 1);

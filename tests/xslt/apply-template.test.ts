@@ -291,8 +291,12 @@ describe('xsl:apply-template', () => {
         it('count the child nodes when there is no select attribute', async () => {
             const body = `<xsl:template match="/list"><xsl:apply-templates/></xsl:template>${itemTemplate}`;
 
-            // The four whitespace-only text nodes are children too, unless they are stripped.
-            assert.equal(await transform(xmlString, body), '2/7=b, 4/7=c, 6/7=a, ');
+            // The four whitespace-only text nodes are children too, and the built-in
+            // template copies them, unless they are stripped.
+            assert.equal(
+                await transform(xmlString, body),
+                '\n          2/7=b, \n          4/7=c, \n          6/7=a, \n        '
+            );
             assert.equal(
                 await transform(xmlString, `<xsl:strip-space elements="list"/>${body}`),
                 '1/3=b, 2/3=c, 3/3=a'

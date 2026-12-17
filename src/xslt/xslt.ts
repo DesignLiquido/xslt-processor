@@ -294,7 +294,8 @@ export class Xslt {
             escape: options.escape === true,
             selfClosingTags: options.selfClosingTags === true,
             outputMethod: options.outputMethod,
-            parameters: options.parameters || []
+            parameters: options.parameters || [],
+            stripWhitespaceOutput: options.stripWhitespaceOutput === true
         };
         this.outputMethod = options.outputMethod || 'xml';
         this.outputOmitXmlDeclaration = 'no';
@@ -381,7 +382,8 @@ export class Xslt {
             outputMethod: serializationMethod as 'xml' | 'html' | 'text' | 'xhtml',
             outputVersion: this.outputVersion,
             itemSeparator: this.itemSeparator,
-            indent: this.outputIndent
+            indent: this.outputIndent,
+            stripWhitespaceOutput: this.options.stripWhitespaceOutput
         });
 
         return transformedOutputXml;
@@ -4837,7 +4839,8 @@ export class Xslt {
             outputMethod: methodAttr as 'xml' | 'html' | 'text' | 'xhtml',
             outputVersion: this.outputVersion,
             itemSeparator: this.itemSeparator,
-            indent
+            indent,
+            stripWhitespaceOutput: this.options.stripWhitespaceOutput
         });
 
         // Store in result documents map

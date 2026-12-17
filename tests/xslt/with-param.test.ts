@@ -96,7 +96,11 @@ describe('xsl:with-param and apply-templates', () => {
   </xsl:template>
 </xsl:stylesheet>`;
 
-        const expectedOutString = `<div><button style="width:100%;">OK</button><button style="width:80px;">OK</button></div>`;
+        // The whitespace between the buttons in the source is copied by the built-in text template.
+        const expectedOutString = `<div>
+  <button style="width:100%;">OK</button>
+  <button style="width:80px;">OK</button>
+</div>`;
 
         const xsltClass = new Xslt();
         const xmlParser = new XmlParser();

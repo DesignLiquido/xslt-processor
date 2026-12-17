@@ -17,6 +17,7 @@ describe('namespaced attributes', () => {
     xmlns:ns="http://example.com/namespace">
   
   <xsl:output method="text"/>
+  <xsl:strip-space elements="*"/>
   
   <xsl:template match="/root/element">
     <xsl:value-of select="@ns:attribute"/>
@@ -45,6 +46,7 @@ describe('namespaced attributes', () => {
     xmlns:ns="http://example.com/namespace">
   
   <xsl:output method="text"/>
+  <xsl:strip-space elements="*"/>
   
   <xsl:template match="/root/element">
     <xsl:value-of select="@*[local-name()='attribute']"/>
@@ -73,6 +75,7 @@ describe('namespaced attributes', () => {
     xmlns:ns="http://example.com/namespace">
   
   <xsl:output method="text"/>
+  <xsl:strip-space elements="*"/>
   
   <xsl:template match="/root/element">
     <xsl:value-of select="@*[local-name()='attribute' and namespace-uri()='http://example.com/namespace']"/>
@@ -101,6 +104,7 @@ describe('namespaced attributes', () => {
     xmlns:ns="http://example.com/namespace">
   
   <xsl:output method="text"/>
+  <xsl:strip-space elements="*"/>
   
   <xsl:template match="/root/element">
     <xsl:text>Method 1 (@ns:attribute): </xsl:text>
@@ -140,6 +144,7 @@ Method 3 (namespace-uri): TestValue
     xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
     xmlns:pak="http://test">
   <xsl:output method="text"/>
+  <xsl:strip-space elements="*"/>
   <xsl:template match="/">
     <xsl:text>A|</xsl:text>
     <xsl:apply-templates select="pak:root"/>
@@ -179,6 +184,7 @@ Method 3 (namespace-uri): TestValue
     xmlns:ns="http://example.com/namespace">
   
   <xsl:output method="text"/>
+  <xsl:strip-space elements="*"/>
   
   <xsl:template match="/root/element">
     <xsl:value-of select="@ns:attr1"/>
@@ -212,6 +218,7 @@ Method 3 (namespace-uri): TestValue
     xmlns:ns="http://example.com/namespace">
   
   <xsl:output method="text"/>
+  <xsl:strip-space elements="*"/>
   
   <xsl:template match="/root/element">
     <xsl:value-of select="@normalAttr"/>

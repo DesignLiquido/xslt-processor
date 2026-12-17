@@ -45,5 +45,12 @@ export type XsltOptions = {
      * can't be loaded. Must be synchronous, since `document()` is evaluated
      * synchronously during XPath evaluation.
      */
-    documentLoader?: (uri: string) => XNode | null
+    documentLoader?: (uri: string) => XNode | null,
+    /**
+     * When `true`, whitespace-only text nodes are left out of the serialized output
+     * unless they come from `xsl:text`. This was the default behaviour before
+     * version 6. By default (`false`), they are written, as the XSLT standard requires;
+     * use `xsl:strip-space` to remove whitespace from the source document instead.
+     */
+    stripWhitespaceOutput?: boolean
 }

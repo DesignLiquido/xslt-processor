@@ -133,6 +133,7 @@ const xslt = new Xslt(options);
         - **`NodeSetValue`** instances are kept as-is (useful for passing additional documents);
         - DOM nodes (objects with `nodeType`) are wrapped in a `NodeSetValue`;
         - arrays of nodes are wrapped in a `NodeSetValue`.
+- `stripWhitespaceOutput` (`boolean`, default `false`): leaves whitespace-only text nodes out of the serialized output, unless they come from `xsl:text`. This was the behaviour before version 6; see [Whitespace Handling](#whitespace-handling).
 
 **`parameters` examples:**
 
@@ -476,9 +477,19 @@ Use `<xsl:preserve-space>` to preserve whitespace in specific elements, overridi
 3. `xsl:strip-space` applies to remaining matches
 4. By default (no declarations), whitespace is preserved
 
+#### Whitespace in the output
+
+Since version 6, whitespace-only text nodes that reach the result tree are written to the output, as the XSLT standard requires. For example, the whitespace between elements of the source document is copied by `xsl:copy-of` and by the built-in template for text nodes. Whitespace-only text in the stylesheet itself is still ignored, unless it is inside `xsl:text`. When the output is indented (`<xsl:output indent="yes"/>`), the indentation replaces whitespace-only text between elements.
+
+To get rid of the source document's whitespace, use `xsl:strip-space`. To restore the behaviour before version 6, pass `stripWhitespaceOutput: true` to the `Xslt` constructor.
+
 ### Breaking Changes
 
 Breaking changes are usually documented at every major release, but we also keep a short version of them below.
+
+#### Version 6
+
+Whitespace-only text nodes are no longer dropped from the output. Source whitespace between elements now appears in the result, as it does in other XSLT processors. Use `<xsl:strip-space elements="*"/>` in the stylesheet, or the `stripWhitespaceOutput: true` option, to get the output of version 5. See [Whitespace in the output](#whitespace-in-the-output).
 
 #### Version 2
 

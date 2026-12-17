@@ -453,3 +453,48 @@ describe('xsl:preserve-space', () => {
         assert.equal(outXmlString, '<result><root><a/><b/><c/></root></result>');
     });
 });
+
+describe('Whitespace-only text in the output', () => {
+    const xmlString = `<root>
+  <a>x</a>
+  <b>y</b>
+</root>`;
+
+    const transform = async (templateBody: string, options: { stripWhitespaceOutput?: boolean } = {}, topLevel = '') => {
+        const xmlParser = new XmlParser();
+        const xsltString = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+            <xsl:output method="xml" omit-xml-declaration="yes"/>
+            ${topLevel}
+            <xsl:template match="/">${templateBody}</xsl:template>
+        </xsl:stylesheet>`;
+        return new Xslt({ cData: true, escape: true, selfClosingTags: true, ...options })
+            .xsltProcess(xmlParser.xmlParse(xmlString), xmlParser.xmlParse(xsltString));
+    };
+
+    it('copies whitespace-only text nodes of the source, as the standard requires', async () => {
+        assert.equal(await transform('<out><xsl:copy-of select="root/node()"/></out>'), '<out>\n  <a>x</a>\n  <b>y</b>\n</out>');
+        assert.equal(await transform('<out><xsl:apply-templates select="root/node()"/></out>'), '<out>\n  x\n  y\n</out>');
+    });
+
+    it('writes whitespace-only results of xsl:value-of', async () => {
+        assert.equal(await transform(`<out>x<xsl:value-of select="' '"/>y</out>`), '<out>x y</out>');
+    });
+
+    it('does not copy whitespace-only text of the stylesheet', async () => {
+        assert.equal(await transform('<out>\n    <x/>\n    <y/>\n</out>'), '<out><x/><y/></out>');
+    });
+
+    it('drops whitespace stripped by xsl:strip-space', async () => {
+        assert.equal(
+            await transform('<out><xsl:copy-of select="root/node()"/></out>', {}, '<xsl:strip-space elements="root"/>'),
+            '<out><a>x</a><b>y</b></out>'
+        );
+    });
+
+    it('drops whitespace-only text not from xsl:text when stripWhitespaceOutput is set', async () => {
+        const options = { stripWhitespaceOutput: true };
+        assert.equal(await transform('<out><xsl:copy-of select="root/node()"/></out>', options), '<out><a>x</a><b>y</b></out>');
+        assert.equal(await transform(`<out>x<xsl:value-of select="' '"/>y</out>`, options), '<out>xy</out>');
+        assert.equal(await transform(`<out>x<xsl:text> </xsl:text>y</out>`, options), '<out>x y</out>');
+    });
+});

@@ -12,4 +12,9 @@ export type XmlOutputOptions = {
      * text content) are indented, to avoid corrupting mixed content.
      */
     indent?: boolean;
+    /**
+     * Whether to leave whitespace-only text nodes out of the output, unless they
+     * come from `xsl:text`. Off by default; see `XsltOptions.stripWhitespaceOutput`.
+     */
+    stripWhitespaceOutput?: boolean;
 }
