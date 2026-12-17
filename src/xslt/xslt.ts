@@ -3746,6 +3746,66 @@ export class Xslt {
         return null;
     }
 
+    /**
+     * Returns the namespace URIs excluded from the result for a literal result element:
+     * the XSLT namespace, and those named by `exclude-result-prefixes` on the stylesheet
+     * element or by `xsl:exclude-result-prefixes` on the element and its literal ancestors
+     * (XSLT 1.0 section 7.1.1). `#default` names the default namespace; `#all` (XSLT 2.0)
+     * names every namespace in scope.
+     * @param literalElement The literal result element in the stylesheet.
+     * @returns The excluded namespace URIs.
+     */
+    private getExcludedResultNamespaceUris(literalElement: XNode): Set<string> {
+        const excluded = new Set<string>(['http://www.w3.org/1999/XSL/Transform']);
+
+        for (let current: XNode | null = literalElement; current; current = current.parentNode) {
+            if (current.nodeType !== DOM_ELEMENT_NODE) {
+                continue;
+            }
+
+            const isStylesheet = this.isXsltElement(current, 'stylesheet') || this.isXsltElement(current, 'transform');
+            const attribute = current.childNodes.find(
+                (a: XNode) => a.nodeType === DOM_ATTRIBUTE_NODE && (isStylesheet
+                    ? a.nodeName === 'exclude-result-prefixes'
+                    : this.isXsltElement(a, 'exclude-result-prefixes'))
+            );
+            if (!attribute) {
+                continue;
+            }
+
+            for (const token of attribute.nodeValue.trim().split(/\s+/)) {
+                if (token === '#all') {
+                    this.addNamespacesInScope(current, excluded);
+                    continue;
+                }
+
+                const uri = this.resolveNamespaceUriForPrefix(current, token === '#default' ? null : token);
+                if (uri) {
+                    excluded.add(uri);
+                }
+            }
+        }
+
+        return excluded;
+    }
+
+    /**
+     * Adds the URIs of all the namespaces declared on the node or its ancestors.
+     * @param node The node.
+     * @param uris The set that receives the URIs.
+     */
+    private addNamespacesInScope(node: XNode, uris: Set<string>) {
+        for (let current: XNode | null = node; current; current = current.parentNode) {
+            for (const child of current.childNodes || []) {
+                if (child.nodeType === DOM_ATTRIBUTE_NODE &&
+                    (child.nodeName === 'xmlns' || child.nodeName.startsWith('xmlns:')) &&
+                    child.nodeValue) {
+                    uris.add(child.nodeValue);
+                }
+            }
+        }
+    }
+
     private isNamespaceDeclaredOnAncestor(node: XNode, nsAttr: string, nsUri: string): boolean {
         let current: XNode | null = node;
         while (current) {
@@ -5140,8 +5200,21 @@ export class Xslt {
                         a.nodeName !== 'use-attribute-sets' &&
                         !this.isXsltElement(a)
                 );
+                let excludedNamespaceUris: Set<string> | null = null;
                 for (const attribute of templateAttributes) {
                     const name = attribute.nodeName;
+                    if (name === 'xmlns' || name.startsWith('xmlns:')) {
+                        // A namespace declared on the literal element is not copied when its
+                        // URI is excluded (XSLT 1.0 section 7.1.1). The namespace of the element
+                        // or of one of its attributes is still declared where it is used.
+                        if (!excludedNamespaceUris) {
+                            excludedNamespaceUris = this.getExcludedResultNamespaceUris(template);
+                        }
+                        if (excludedNamespaceUris.has(attribute.nodeValue)) {
+                            continue;
+                        }
+                    }
+
                     const value = this.xsltAttributeValue(attribute.nodeValue, elementContext);
                     domSetAttribute(newNode, name, value);
 

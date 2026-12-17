@@ -771,6 +771,53 @@ describe('Namespace declarations on literal result elements (issue #165)', () =>
         const outXmlString = await xsltClass.xsltProcess(xml, xslt);
         assert.equal(outXmlString, '<q:outer xmlns:q="urn:Q"><q:inner>Text</q:inner></q:outer>');
     });
+
+    describe('exclude-result-prefixes (XSLT 1.0 section 7.1.1)', () => {
+        const transform = async (stylesheetAttributes: string, templateBody: string) => {
+            const xmlParser = new XmlParser();
+            return new Xslt().xsltProcess(
+                xmlParser.xmlParse('<doc/>'),
+                xmlParser.xmlParse(`<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0" ${stylesheetAttributes}>
+                    <xsl:output omit-xml-declaration="yes"/>
+                    <xsl:template match="/">${templateBody}</xsl:template>
+                </xsl:stylesheet>`)
+            );
+        };
+
+        it('copies namespaces declared on the literal element when they are not excluded', async () => {
+            assert.equal(await transform('', '<r xmlns:a="urn:a"/>'), '<r xmlns:a="urn:a"/>');
+        });
+
+        it('honours exclude-result-prefixes on the stylesheet element', async () => {
+            assert.equal(await transform('xmlns:a="urn:a" exclude-result-prefixes="a"', '<r xmlns:a="urn:a" xmlns:b="urn:b"/>'), '<r xmlns:b="urn:b"/>');
+        });
+
+        it('honours xsl:exclude-result-prefixes on the element and its literal ancestors', async () => {
+            assert.equal(
+                await transform('', '<r xmlns:a="urn:a" xsl:exclude-result-prefixes="a"><s xmlns:a="urn:a" xmlns:b="urn:b" xsl:exclude-result-prefixes="b"/></r>'),
+                '<r><s/></r>'
+            );
+        });
+
+        it('accepts #default and #all', async () => {
+            assert.equal(
+                await transform('', '<a:r xmlns:a="urn:a" xmlns="urn:d" xsl:exclude-result-prefixes="#default"/>'),
+                '<a:r xmlns:a="urn:a"/>'
+            );
+            assert.equal(await transform('xmlns:a="urn:a" exclude-result-prefixes="#all"', '<r xmlns:a="urn:a" xmlns:b="urn:b"/>'), '<r xmlns:b="urn:b"/>');
+        });
+
+        it('still declares an excluded namespace that the element uses', async () => {
+            assert.equal(
+                await transform('xmlns:a="urn:a" exclude-result-prefixes="a"', '<a:r xmlns:a="urn:a"/>'),
+                '<a:r xmlns:a="urn:a"/>'
+            );
+        });
+
+        it('never copies the XSLT namespace', async () => {
+            assert.equal(await transform('', '<r xmlns:xsl="http://www.w3.org/1999/XSL/Transform"/>'), '<r/>');
+        });
+    });
 });
 
 describe('Namespace declarations on attributes (issue #169)', () => {

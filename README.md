@@ -415,6 +415,8 @@ The implementation is all agnostic about namespaces. It just expects XSLT elemen
 
 [There are a few nonstandard XPath functions](https://github.com/search?q=repo%3ADesignLiquido%2Fxslt-processor%20ext-&type=code).
 
+On a literal result element, the standard way to use attribute sets is `xsl:use-attribute-sets="..."`. As an extension kept for backwards compatibility, this library also accepts `use-attribute-sets="..."` without the prefix, and does not copy it to the output. Other processors copy that unprefixed form as an ordinary attribute, so prefer the prefixed form in portable stylesheets.
+
 ### HTML Conformance
 
 HTML per se is not strict XML. Because of that, starting on version 2.0.0, this library handles HTML differently than XML:
