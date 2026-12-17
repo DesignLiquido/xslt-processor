@@ -360,4 +360,50 @@ describe('xsl:attribute-set', () => {
         expect(result).toContain('from-set="yes"');
         expect(result).toContain('explicit="also-yes"');
     });
+
+    describe('xsl:use-attribute-sets (XSLT 1.0 section 7.1.4)', () => {
+        const transform = async (templateBody: string, xmlString = '<root/>') =>
+            xslt.xsltProcess(
+                xmlParser.xmlParse(xmlString),
+                xmlParser.xmlParse(`
+                    <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+                        <xsl:output method="xml" omit-xml-declaration="yes"/>
+                        <xsl:attribute-set name="title">
+                            <xsl:attribute name="color">red</xsl:attribute>
+                            <xsl:attribute name="size">12pt</xsl:attribute>
+                        </xsl:attribute-set>
+                        <xsl:template match="/root">${templateBody}</xsl:template>
+                    </xsl:stylesheet>
+                `)
+            );
+
+        it('applies the sets to a literal result element', async () => {
+            expect(await transform('<h1 id="a" xsl:use-attribute-sets="title">Hi</h1>')).toBe(
+                '<h1 color="red" size="12pt" id="a">Hi</h1>'
+            );
+        });
+
+        it('lets literal attributes override the sets, and xsl:attribute override both', async () => {
+            expect(await transform('<h1 xsl:use-attribute-sets="title" size="14pt">Hi</h1>')).toBe(
+                '<h1 color="red" size="14pt">Hi</h1>'
+            );
+            expect(
+                await transform(
+                    '<h1 xsl:use-attribute-sets="title" size="14pt">' +
+                        '<xsl:attribute name="size">16pt</xsl:attribute>' +
+                        '<xsl:attribute name="color">blue</xsl:attribute>Hi</h1>'
+                )
+            ).toBe('<h1 color="blue" size="16pt">Hi</h1>');
+        });
+
+        it('applies the sets to an element created by xsl:copy', async () => {
+            expect(await transform('<xsl:copy use-attribute-sets="title">Hi</xsl:copy>')).toBe(
+                '<root color="red" size="12pt">Hi</root>'
+            );
+        });
+
+        it('does not write other XSLT attributes of a literal result element', async () => {
+            expect(await transform('<h1 xsl:exclude-result-prefixes="xsl">Hi</h1>')).toBe('<h1>Hi</h1>');
+        });
+    });
 });
