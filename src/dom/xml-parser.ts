@@ -38,7 +38,9 @@ export class XmlParser {
     XML11_TAGNAME_REGEXP = new RegExp(`^(${XML11_NAME})`);
     XML11_ATTRIBUTE_REGEXP = new RegExp(XML11_ATTRIBUTE, 'g');
 
-    lenientHtmlTags = ['hr', 'link', 'meta'];
+    // HTML void elements (https://html.spec.whatwg.org/multipage/syntax.html#void-elements):
+    // they have no end tag, so the content after them belongs to their parent.
+    lenientHtmlTags = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
 
     /**
      * The entry point for this parser.
@@ -119,8 +121,11 @@ export class XmlParser {
                     let text = htmlText.slice(start, i);
 
                     if (text.charAt(0) === '/') { //  {
-                        stack.pop();
-                        parent = stack[stack.length - 1];
+                        // A void element was never pushed, so its end tag (`</img>`) closes nothing.
+                        if (!this.lenientHtmlTags.includes(text.slice(1).trim().toLowerCase())) {
+                            stack.pop();
+                            parent = stack[stack.length - 1];
+                        }
                     } else if (text.charAt(0) === '!') {
                         // Ignore comments
                         // console.log(`Ignored ${text}`);
@@ -141,7 +146,7 @@ export class XmlParser {
                         // The fundamental difference between this parse function
                         // and the strict XML parse is here:
                         // HTML is lenient with certain tags, that don't need to be closed.
-                        if (!empty && !this.lenientHtmlTags.includes(tagName)) {
+                        if (!empty && !this.lenientHtmlTags.includes(tagName.toLowerCase())) {
                             parent = node;
                             stack.push(node);
                         }
