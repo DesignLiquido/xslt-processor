@@ -207,6 +207,21 @@ describe('xsl:for-each', () => {
         assert.equal(html, 'BDCA');
     });
 
+    it('sorts by the string-value of the node when xsl:sort has no select', async () => {
+        const xsltSortWithoutSelect = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+            <xsl:template match="/">
+                <out><xsl:for-each select="/items/item"><xsl:sort/><xsl:value-of select="."/></xsl:for-each></out>
+            </xsl:template>
+        </xsl:stylesheet>`;
+
+        const xsltClass = new Xslt();
+        const xmlParser = new XmlParser();
+        const xml = xmlParser.xmlParse('<items><item>b</item><item>c</item><item>a</item></items>');
+        const xslt = xmlParser.xmlParse(xsltSortWithoutSelect);
+        const html = await xsltClass.xsltProcess(xml, xslt);
+        assert.equal(html, '<out>abc</out>');
+    });
+
     it('xsl:element inside for-each uses correct context node (issue #160)', async () => {
         const xmlString = `
         <data>

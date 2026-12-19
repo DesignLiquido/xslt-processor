@@ -426,8 +426,10 @@ HTML per se is not strict XML. Because of that, starting on version 2.0.0, this 
   - `<!DOCTYPE html>` (for HTML5);
   - `<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">` (for HTML4);
   - `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">` (for XHTML 1.1).
-- Tags like `<hr>`, `<link>` and `<meta>` don't need to be closed. The output for these tags doesn't close them (adding a `/` before the tag closes, or a corresponding close tag);
+- Void elements (`area`, `base`, `br`, `col`, `embed`, `hr`, `img`, `input`, `link`, `meta`, `param`, `source`, `track` and `wbr`) don't need to be closed: the content after them belongs to their parent. The output for these tags doesn't close them (adding a `/` before the tag closes, or a corresponding close tag);
   - This rule doesn't apply for XHTML, which is strict XML.
+- Element names are case-insensitive, and are kept in lower case: `<BR>` and `<Body>` become `br` and `body`, so `/html/body` selects them.
+- An end tag closes the nearest open element with its name, and the elements left open inside it. An end tag that matches no open element, such as `</br>` or `</img>`, is ignored.
 
 ### Whitespace Handling
 

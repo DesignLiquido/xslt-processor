@@ -3298,7 +3298,8 @@ export class Xslt {
                     }
                     node = node.parentNode;
                 }
-                return [0];
+                // No ancestor-or-self matches: an empty list (XSLT 1.0 §7.7).
+                return [];
             }
             case 'multiple': {
                 // Build hierarchical number by walking up ancestor chain
@@ -3333,7 +3334,7 @@ export class Xslt {
                     numbers.push(num);
                 }
 
-                return numbers.length > 0 ? numbers : [0];
+                return numbers;
             }
             case 'any': {
                 // Count all preceding nodes in document order that match
@@ -3476,7 +3477,8 @@ export class Xslt {
         groupingSeparator: string | null,
         groupingSize: string | null
     ): string {
-        if (numbers.length === 0) return '0';
+        // An empty list of numbers (no node matched `count`) formats to nothing.
+        if (numbers.length === 0) return '';
 
         const { prefix, tokens, separators, suffix } = this.parseFormatString(format);
 
@@ -3706,7 +3708,8 @@ export class Xslt {
 
         for (const childNode of template.childNodes) {
             if (childNode.nodeType == DOM_ELEMENT_NODE && this.isXsltElement(childNode, 'sort')) {
-                const select = xmlGetAttribute(childNode, 'select');
+                // Without `select`, the sort key is the string-value of the node (XSLT 1.0 §10).
+                const select = xmlGetAttribute(childNode, 'select') || '.';
                 const expression = this.xPath.xPathParse(select);
                 const type = xmlGetAttribute(childNode, 'data-type') || 'text';
                 const order = xmlGetAttribute(childNode, 'order') || 'ascending';
@@ -4184,11 +4187,22 @@ export class Xslt {
             }
         }
 
-        // Process non-template children first (declarations like output, variable, key, etc.)
+        // Process non-template children first (declarations like output, key, import, etc.),
+        // then the top-level variables and parameters, which may depend on them.
         const contextClone = context.clone();
+        const globalVariables: XNode[] = [];
         for (const child of nonTemplates) {
-            await this.xsltProcessContext(contextClone, child, output);
+            if (
+                child.nodeType === DOM_ELEMENT_NODE &&
+                (this.isXsltElement(child, 'variable') || this.isXsltElement(child, 'param'))
+            ) {
+                globalVariables.push(child);
+            } else {
+                await this.xsltProcessContext(contextClone, child, output);
+            }
         }
+
+        await this.xsltGlobalVariables(contextClone, globalVariables, output);
 
         // Now select and execute the best matching template using priority rules
         if (templates.length > 0) {
@@ -4277,6 +4291,49 @@ export class Xslt {
                     await this.applyBuiltInTemplate(rootNode, expandedTemplates, null, context, output);
                 }
             }
+        }
+    }
+
+    /**
+     * Computes the top-level variables and parameters of a stylesheet.
+     *
+     * XSLT 1.0 §11.4: a global variable may reference a global variable declared
+     * after it, whose value must then be computed first. The declarations are
+     * computed in document order; one that references a declaration not computed
+     * yet is put off and tried again once the others are done. Declarations that
+     * reference each other in a circle are never computed, and their error is thrown.
+     * @param context The expression context.
+     * @param declarations The top-level `xsl:variable` and `xsl:param` elements, in document order.
+     * @param output The output node.
+     */
+    private async xsltGlobalVariables(context: ExprContext, declarations: XNode[], output?: XNode): Promise<void> {
+        let pending = declarations;
+
+        while (pending.length > 0) {
+            const pendingNames = new Set(pending.map((declaration) => xmlGetAttribute(declaration, 'name')));
+            const deferred: XNode[] = [];
+            let firstError: unknown = null;
+
+            for (const declaration of pending) {
+                try {
+                    await this.xsltProcessContext(context, declaration, output);
+                } catch (error) {
+                    const match = /Unresolved variable reference: \$(\S+)/.exec(error?.message ?? '');
+                    if (error?.code !== 'XPST0008' || !match || !pendingNames.has(match[1])) {
+                        throw error;
+                    }
+
+                    deferred.push(declaration);
+                    firstError = firstError ?? error;
+                }
+            }
+
+            if (deferred.length === pending.length) {
+                // No declaration could be computed: they reference each other in a circle.
+                throw firstError;
+            }
+
+            pending = deferred;
         }
     }
 
