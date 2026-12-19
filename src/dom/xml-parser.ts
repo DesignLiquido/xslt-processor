@@ -20,7 +20,7 @@ import {
     XML11_VERSION_INFO
 } from './xmltoken';
 import { XNode } from './xnode';
-import { DOM_ATTRIBUTE_NODE } from '../constants';
+import { DOM_ATTRIBUTE_NODE, HTML_VOID_ELEMENTS } from '../constants';
 
 /**
  * Original author: Steffen Meschkat <mesch@google.com> (the `xmlParse` function,
@@ -38,9 +38,8 @@ export class XmlParser {
     XML11_TAGNAME_REGEXP = new RegExp(`^(${XML11_NAME})`);
     XML11_ATTRIBUTE_REGEXP = new RegExp(XML11_ATTRIBUTE, 'g');
 
-    // HTML void elements (https://html.spec.whatwg.org/multipage/syntax.html#void-elements):
-    // they have no end tag, so the content after them belongs to their parent.
-    lenientHtmlTags = ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'];
+    // Elements without an end tag in HTML: the content after them belongs to their parent.
+    lenientHtmlTags = [...HTML_VOID_ELEMENTS];
 
     /**
      * The entry point for this parser.
@@ -120,18 +119,27 @@ export class XmlParser {
                 } else if (!quotes && !doublequotes && char === '>') {
                     let text = htmlText.slice(start, i);
 
-                    if (text.charAt(0) === '/') { //  {
-                        // A void element was never pushed, so its end tag (`</img>`) closes nothing.
-                        if (!this.lenientHtmlTags.includes(text.slice(1).trim().toLowerCase())) {
-                            stack.pop();
-                            parent = stack[stack.length - 1];
+                    if (text.charAt(0) === '/') {
+                        // An end tag closes the nearest open element of the same name,
+                        // and every element opened after it. An end tag that matches no
+                        // open element, such as the end tag of a void element (`</img>`),
+                        // which is never pushed, is ignored.
+                        const endTagName = text.slice(1).trim().toLowerCase();
+                        for (let s = stack.length - 1; s > 0; s--) {
+                            if (stack[s].nodeName === endTagName) {
+                                stack.length = s;
+                                parent = stack[s - 1];
+                                break;
+                            }
                         }
                     } else if (text.charAt(0) === '!') {
                         // Ignore comments
                         // console.log(`Ignored ${text}`);
                     } else {
                         const empty = text.match(this.regexEmpty);
-                        const tagName = this.XML10_TAGNAME_REGEXP.exec(text)[1];
+                        // HTML element names are case-insensitive: like the HTML parsers
+                        // of browsers and libxml2, keep them in lower case.
+                        const tagName = this.XML10_TAGNAME_REGEXP.exec(text)[1].toLowerCase();
                         let node = domCreateElement(xmlDocument, tagName);
 
                         let attribute;
@@ -146,7 +154,7 @@ export class XmlParser {
                         // The fundamental difference between this parse function
                         // and the strict XML parse is here:
                         // HTML is lenient with certain tags, that don't need to be closed.
-                        if (!empty && !this.lenientHtmlTags.includes(tagName.toLowerCase())) {
+                        if (!empty && !this.lenientHtmlTags.includes(tagName)) {
                             parent = node;
                             stack.push(node);
                         }

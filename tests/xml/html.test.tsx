@@ -204,9 +204,44 @@ describe('HTML', () => {
             '</xsl:stylesheet>';
 
         const xmlParser = new XmlParser();
-        const xsltClass = new Xslt({ outputMethod: 'text' });
+        const xsltClass = new Xslt();
         const output = await xsltClass.xsltProcess(xmlParser.xmlParse(htmlString), xmlParser.xmlParse(xsltString));
 
         assert.equal(output, '3');
+    });
+
+    it('keeps element names in lower case, whatever case the source uses', async () => {
+        const htmlString = '<!DOCTYPE html><HTML><Body><P>One<BR>Two</p><p>Three</P></BODY></html>';
+        const xsltString =
+            '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+            '<xsl:output method="html"/>' +
+            '<xsl:template match="/"><xsl:copy-of select="/html/body"/></xsl:template>' +
+            '</xsl:stylesheet>';
+
+        const xmlParser = new XmlParser();
+        const xsltClass = new Xslt();
+        const output = await xsltClass.xsltProcess(xmlParser.xmlParse(htmlString), xmlParser.xmlParse(xsltString));
+
+        assert.equal(output, '<body><p>One<br>Two</p><p>Three</p></body>');
+    });
+
+    it('closes the element an end tag names, and ignores an end tag that matches no open element', async () => {
+        // `</div>` closes the `span` left open inside it; `</em>` and `</section>` match nothing.
+        const htmlString =
+            '<!DOCTYPE html><html><body>' +
+            '<div><span>Open</div>' +
+            '<p>After</em> div</section></p>' +
+            '</body></html>';
+        const xsltString =
+            '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+            '<xsl:output method="html"/>' +
+            '<xsl:template match="/"><xsl:copy-of select="/html/body"/></xsl:template>' +
+            '</xsl:stylesheet>';
+
+        const xmlParser = new XmlParser();
+        const xsltClass = new Xslt();
+        const output = await xsltClass.xsltProcess(xmlParser.xmlParse(htmlString), xmlParser.xmlParse(xsltString));
+
+        assert.equal(output, '<body><div><span>Open</span></div><p>After div</p></body>');
     });
 });

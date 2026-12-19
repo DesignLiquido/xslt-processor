@@ -8,7 +8,8 @@ import {
     DOM_DOCUMENT_TYPE_NODE,
     DOM_ELEMENT_NODE,
     DOM_PROCESSING_INSTRUCTION_NODE,
-    DOM_TEXT_NODE
+    DOM_TEXT_NODE,
+    HTML_VOID_ELEMENTS
 } from '../constants';
 import { domGetAttributeValue } from './functions';
 import { XNode } from './xnode';
@@ -413,7 +414,7 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
 
     childNodes = childNodes.sort((a, b) => a.siblingPosition - b.siblingPosition);
     if (childNodes.length === 0) {
-        if (options.outputMethod === 'html' && ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'].includes(node.nodeName)) {
+        if (options.outputMethod === 'html' && HTML_VOID_ELEMENTS.includes(node.nodeName)) {
             buffer.push('>');
         } else if (options.selfClosingTags) {
             buffer.push('/>');
