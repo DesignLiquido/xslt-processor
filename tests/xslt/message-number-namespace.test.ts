@@ -327,6 +327,20 @@ describe('xsl:number', () => {
         assert.ok(outXmlString.includes('>5:'), 'Should have para 5');
     });
 
+    it('Number adds no text when no node matches count (level="single" and "multiple")', async () => {
+        const xmlString = '<root><item/></root>';
+        const xsltString = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+    <xsl:template match="/">
+        <out>[<xsl:number count="missing"/>][<xsl:number level="multiple" count="missing"/>]<xsl:for-each select="root/item">[<xsl:number count="missing"/>]</xsl:for-each></out>
+    </xsl:template>
+</xsl:stylesheet>`;
+
+        const xsltClass = new Xslt();
+        const xmlParser = new XmlParser();
+        const outXmlString = await xsltClass.xsltProcess(xmlParser.xmlParse(xmlString), xmlParser.xmlParse(xsltString));
+        assert.equal(outXmlString, '<out>[][][]</out>');
+    });
+
     it('Number with from pattern resets counting', async () => {
         const xmlString = `<?xml version="1.0"?>
 <doc>

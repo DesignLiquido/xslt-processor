@@ -437,6 +437,56 @@ describe('xslt', () => {
             assert.equal(html, '<result>GLOBALLOCAL</result>');
         });
 
+        it('Global variable may reference a global variable declared after it', async () => {
+            const xsltString = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:variable name="first" select="concat($second, '-', $third)"/>
+                <xsl:variable name="second" select="$third"/>
+                <xsl:param name="third" select="'value'"/>
+                <xsl:variable name="fourth"><xsl:value-of select="$first"/>!</xsl:variable>
+                <xsl:template match="/">
+                    <out><xsl:value-of select="$fourth"/></out>
+                </xsl:template>
+            </xsl:stylesheet>`;
+
+            const xsltClass = new Xslt();
+            const xmlParser = new XmlParser();
+            const html = await xsltClass.xsltProcess(xmlParser.xmlParse('<root/>'), xmlParser.xmlParse(xsltString));
+
+            assert.equal(html, '<out>value-value!</out>');
+        });
+
+        it('Global variable forward reference uses the value of a parameter passed in', async () => {
+            const xsltString = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:variable name="greeting" select="concat('Hello, ', $name)"/>
+                <xsl:param name="name" select="'nobody'"/>
+                <xsl:template match="/">
+                    <out><xsl:value-of select="$greeting"/></out>
+                </xsl:template>
+            </xsl:stylesheet>`;
+
+            const xsltClass = new Xslt({ parameters: [{ name: 'name', value: 'World' }] });
+            const xmlParser = new XmlParser();
+            const html = await xsltClass.xsltProcess(xmlParser.xmlParse('<root/>'), xmlParser.xmlParse(xsltString));
+
+            assert.equal(html, '<out>Hello, World</out>');
+        });
+
+        it('Global variables that reference each other in a circle are an error', async () => {
+            const xsltString = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:variable name="a" select="$b"/>
+                <xsl:variable name="b" select="$a"/>
+                <xsl:template match="/"><out><xsl:value-of select="$a"/></out></xsl:template>
+            </xsl:stylesheet>`;
+
+            const xsltClass = new Xslt();
+            const xmlParser = new XmlParser();
+
+            await assert.rejects(
+                xsltClass.xsltProcess(xmlParser.xmlParse('<root/>'), xmlParser.xmlParse(xsltString)),
+                /XPST0008/
+            );
+        });
+
         it('Parameter default value used when not supplied', async () => {
             const xmlString = `<root><item>test</item></root>`;
 
