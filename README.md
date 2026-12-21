@@ -119,7 +119,7 @@ const xslt = new Xslt(options);
 ```
 
 - `cData` (`boolean`, default `true`): resolves CDATA elements in the output. Content under CDATA is resolved as text. This overrides `escape` for CDATA content.
-- `escape` (`boolean`, default `true`): replaces symbols like `<`, `>`, `&` and `"` by the corresponding [HTML/XML entities](https://www.tutorialspoint.com/xml/xml_character_entities.htm). Can be overridden by `disable-output-escaping`, that also does the opposite, unescaping `&gt;` and `&lt;` by `<` and `>`, respectively.
+- `escape` (`boolean`, default `true`): replaces symbols like `<`, `>`, `&` and `"` by the corresponding [HTML/XML entities](https://www.tutorialspoint.com/xml/xml_character_entities.htm). Can be overridden by `disable-output-escaping`, that also does the opposite, unescaping `&gt;` and `&lt;` by `<` and `>`, respectively. Ignored by the `text` output method, which always writes characters as they are.
 - `selfClosingTags` (`boolean`, default `true`): Self-closes tags that don't have inner elements, if `true`. For instance, `<test></test>` becomes `<test />`.
 - `outputMethod` (`string`, default `xml`): Specifies the default output method. If `<xsl:output>` is declared in your XSLT file, this will be overridden. Valid values: `xml`, `html`, `text`, `xhtml`, `json`, `adaptive`.
 - `parameters` (`array`, default `[]`): external parameters that you want to use.
@@ -492,6 +492,8 @@ Breaking changes are usually documented at every major release, but we also keep
 #### Version 6
 
 Whitespace-only text nodes are no longer dropped from the output. Source whitespace between elements now appears in the result, as it does in other XSLT processors. Use `<xsl:strip-space elements="*"/>` in the stylesheet, or the `stripWhitespaceOutput: true` option, to get the output of version 5. See [Whitespace in the output](#whitespace-in-the-output).
+
+Since version 6.0.2, the `text` output method (`<xsl:output method="text"/>`) no longer escapes text, as the XSLT standard requires: `&`, `<` and `>` are written as they are, not as `&amp;`, `&lt;` and `&gt;`. Before, they were escaped whenever the `escape` option was on, which is the default. The `xml` and `html` output methods are unchanged.
 
 #### Version 2
 
