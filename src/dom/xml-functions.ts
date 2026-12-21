@@ -297,8 +297,11 @@ function xmlTransformedTextRecursive(node: XNode, buffer: string[], options: Xml
         // Whitespace-only text is written, as the standard requires, unless the
         // `stripWhitespaceOutput` option asks for the behaviour before version 6.
         if (node.nodeValue && !(options.stripWhitespaceOutput && xmlIsIgnorableWhitespace(node))) {
+            // The text output method writes characters as they are, without escaping.
             const finalText =
-                node.escape && options.escape ? xmlEscapeText(node.nodeValue) : node.nodeValue;
+                node.escape && options.escape && options.outputMethod !== 'text'
+                    ? xmlEscapeText(node.nodeValue)
+                    : node.nodeValue;
             buffer.push(finalText);
         }
     } else if (nodeType === DOM_CDATA_SECTION_NODE) {
