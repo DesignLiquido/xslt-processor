@@ -5347,28 +5347,59 @@ export class Xslt {
      * Evaluates an XSL-T attribute value template. Attribute value
      * templates are attributes on XSL-T elements that contain XPath
      * expressions in braces {}. The XSL-T expressions are evaluated in
-     * the current input context.
+     * the current input context. Outside an expression, `{{` and `}}`
+     * stand for literal braces. Inside an expression, a `}` within a
+     * string literal does not end the expression.
+     * @see [XSLT] section 7.6.2
      * @param value TODO
      * @param context TODO
      * @returns TODO
      */
     protected xsltAttributeValue(value: any, context: ExprContext) {
-        const parts = value.split('{');
-        if (parts.length === 1) {
+        if (value.indexOf('{') < 0 && value.indexOf('}') < 0) {
             return value;
         }
 
         let ret = '';
-        for (let i = 0; i < parts.length; ++i) {
-            const rp = parts[i].split('}');
-            if (rp.length != 2) {
-                // first literal part of the value
-                ret += parts[i];
-                continue;
-            }
+        let i = 0;
+        while (i < value.length) {
+            const char = value[i];
+            if (char === '{' && value[i + 1] === '{') {
+                ret += '{';
+                i += 2;
+            } else if (char === '}' && value[i + 1] === '}') {
+                ret += '}';
+                i += 2;
+            } else if (char === '{') {
+                // Find the closing brace, skipping braces inside string literals.
+                let end = i + 1;
+                let quote = '';
+                while (end < value.length) {
+                    const c = value[end];
+                    if (quote) {
+                        if (c === quote) {
+                            quote = '';
+                        }
+                    } else if (c === '"' || c === "'") {
+                        quote = c;
+                    } else if (c === '}') {
+                        break;
+                    }
+                    end++;
+                }
 
-            const val = this.xPath.xPathEval(rp[0], context).stringValue();
-            ret += val + rp[1];
+                if (end >= value.length) {
+                    // No closing brace: keep the rest as it is.
+                    ret += value.substring(i);
+                    break;
+                }
+
+                ret += this.xPath.xPathEval(value.substring(i + 1, end), context).stringValue();
+                i = end + 1;
+            } else {
+                ret += char;
+                i++;
+            }
         }
 
         return ret;
