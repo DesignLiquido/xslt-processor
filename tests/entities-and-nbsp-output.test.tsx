@@ -103,4 +103,17 @@ describe('XML text escaping', () => {
         );
         expect(output).toBe('<out>&amp;amp;</out>');
     });
+
+    it('does not escape text when the stylesheet asks for the text output method', async () => {
+        const parser = new XmlParser();
+        const stylesheet = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+            <xsl:output method="text"/>
+            <xsl:template match="/"><xsl:value-of select="r"/>|<xsl:text>&lt;b&gt; &amp;</xsl:text>|<xsl:value-of select="'&quot;x&quot;'"/></xsl:template>
+        </xsl:stylesheet>`;
+        const output = await new Xslt().xsltProcess(
+            parser.xmlParse('<r>a &amp; b &lt; c</r>'),
+            parser.xmlParse(stylesheet)
+        );
+        expect(output).toBe('a & b < c|<b> &|"x"');
+    });
 });
