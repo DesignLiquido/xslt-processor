@@ -31,6 +31,15 @@ describe('CDATA sections in a template', () => {
         expect(output).toBe('if (1 < 2 && a) {}');
     });
 
+    it('with braces in a version 3.0 stylesheet', async () => {
+        const parser = new XmlParser();
+        const stylesheet =
+            '<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+            '<xsl:template match="/"><style><![CDATA[p { color: red; }]]></style></xsl:template></xsl:stylesheet>';
+        const output = await new Xslt().xsltProcess(parser.xmlParse('<d/>'), parser.xmlParse(stylesheet));
+        expect(output).toBe('<style>p { color: red; }</style>');
+    });
+
     it('in a script of an HTML page', async () => {
         const parser = new XmlParser();
         const stylesheet = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">

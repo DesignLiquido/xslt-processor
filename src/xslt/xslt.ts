@@ -5163,9 +5163,10 @@ export class Xslt {
                 return;
             }
 
-            // Apply Text Value Templates for XSLT 3.0+
+            // Apply Text Value Templates for XSLT 3.0+, but not in a CDATA section, which is written
+            // as it is, like in xsl:text: the braces of a script or a style sheet are no expressions.
             let textValue = template.nodeValue;
-            if (this.version && parseFloat(this.version) >= 3.0) {
+            if (template.nodeType === DOM_TEXT_NODE && this.version && parseFloat(this.version) >= 3.0) {
                 textValue = this.xsltTextValueTemplate(textValue, context);
             }
 
