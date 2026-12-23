@@ -5163,9 +5163,10 @@ export class Xslt {
                 return;
             }
 
-            // Apply Text Value Templates for XSLT 3.0+
+            // Apply Text Value Templates for XSLT 3.0+, but not in a CDATA section, which is written
+            // as it is, like in xsl:text: the braces of a script or a style sheet are no expressions.
             let textValue = template.nodeValue;
-            if (this.version && parseFloat(this.version) >= 3.0) {
+            if (template.nodeType === DOM_TEXT_NODE && this.version && parseFloat(this.version) >= 3.0) {
                 textValue = this.xsltTextValueTemplate(textValue, context);
             }
 
@@ -5188,6 +5189,7 @@ export class Xslt {
     protected async xsltPassThrough(context: ExprContext, template: XNode, output: XNode) {
         switch (template.nodeType) {
             case DOM_TEXT_NODE:
+            case DOM_CDATA_SECTION_NODE:
                 if (this.xsltPassText(template)) {
                     this.commonLogicTextNode(context, template, output);
                 }
@@ -5310,8 +5312,15 @@ export class Xslt {
      * currently not implemented.
      */
     protected xsltPassText(template: XNode) {
-        if (!template.nodeValue.match(/^\s*$/)) {
-            return true;
+        // A CDATA section and the text next to it are one text node (XPath 1.0 section 5.7),
+        // which is stripped only when all of it is whitespace.
+        const isText = (node: XNode) => [DOM_TEXT_NODE, DOM_CDATA_SECTION_NODE].includes(node?.nodeType);
+        for (const direction of ['previousSibling', 'nextSibling'] as const) {
+            for (let node = template; isText(node); node = node[direction]) {
+                if (!node.nodeValue.match(/^\s*$/)) {
+                    return true;
+                }
+            }
         }
 
         let element = template.parentNode;
