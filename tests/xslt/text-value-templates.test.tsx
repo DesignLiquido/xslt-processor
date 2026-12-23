@@ -497,4 +497,38 @@ describe('XSLT 3.0 Text Value Templates', () => {
             expect(await transform(template('<p><xsl:apply-templates/></p>'), xml, 'expand-text="yes"')).toBe(expected);
         });
     });
+
+    describe('expand-text', () => {
+        const transform = (content: string, attributes = '', version = '3.0'): Promise<string> =>
+            new Xslt().xsltProcess(
+                xmlParser.xmlParse('<data/>'),
+                xmlParser.xmlParse(
+                    `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ${attributes}>` +
+                    `<xsl:template match="/">${content}</xsl:template></xsl:stylesheet>`
+                )
+            );
+
+        it('should write braces as they are when it is no', async () => {
+            expect(await transform('<p a="{1 + 1}">{1 + 1} {{</p>', 'expand-text="no"')).toBe('<p a="2">{1 + 1} {{</p>');
+        });
+
+        it('should use the value of the nearest element', async () => {
+            const content = '<p>{1}<b xsl:expand-text="yes">{1 + 1}<xsl:if test="true()" expand-text="false">{3}</xsl:if></b></p>';
+            expect(await transform(content, 'expand-text="no"')).toBe('<p>{1}<b>2{3}</b></p>');
+        });
+
+        it('should expand xsl:text and CDATA sections only when it is yes', async () => {
+            const content = '<p><xsl:text>{1 + 1}</xsl:text><![CDATA[{1 + 2}]]></p>';
+            expect(await transform(content)).toBe('<p>{1 + 1}{1 + 2}</p>');
+            expect(await transform(content, 'expand-text="yes"')).toBe('<p>23</p>');
+        });
+
+        it('should be ignored before version 3.0', async () => {
+            expect(await transform('<p>{1 + 1}</p>', 'expand-text="yes"', '2.0')).toBe('<p>{1 + 1}</p>');
+        });
+
+        it('should reject other values', async () => {
+            await expect(transform('<p>{1}</p>', 'expand-text="maybe"')).rejects.toThrow('XTSE0020');
+        });
+    });
 });

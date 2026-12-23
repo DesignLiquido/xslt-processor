@@ -485,6 +485,20 @@ Since version 6, whitespace-only text nodes that reach the result tree are writt
 
 To get rid of the source document's whitespace, use `xsl:strip-space`. To restore the behaviour before version 6, pass `stripWhitespaceOutput: true` to the `Xslt` constructor.
 
+### Text Value Templates
+
+In a version 3.0 stylesheet, XPath expressions in braces are evaluated in text, as in `<p>Hello, {name}!</p>`. Use `{{` and `}}` for literal braces. Text of the source document is never evaluated.
+
+The `expand-text` attribute (`xsl:expand-text` on literal result elements) turns this on or off for an element and its content:
+
+| `expand-text` | Text | `xsl:text` and CDATA sections |
+|---|---|---|
+| `yes` | evaluated | evaluated |
+| `no` | not evaluated | not evaluated |
+| not set | evaluated | not evaluated |
+
+The XSLT 3.0 standard doesn't evaluate text when `expand-text` is not set. This library does, so set `expand-text="no"` in the stylesheet if its text has braces that are not expressions.
+
 ### Breaking Changes
 
 Breaking changes are usually documented at every major release, but we also keep a short version of them below.

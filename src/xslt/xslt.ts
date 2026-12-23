@@ -3995,7 +3995,11 @@ export class Xslt {
     }
 
     protected xsltText(context: ExprContext, template: XNode, output?: XNode) {
-        const text = xmlValue(template);
+        let text = xmlValue(template);
+        // Here text is expanded only when the stylesheet asks for it.
+        if (this.supportsTextValueTemplates() && this.getExpandText(template)) {
+            text = this.xsltTextValueTemplate(text, context);
+        }
         const node = domCreateTextNode(this.outputDocument, text);
         // Mark this node as coming from xsl:text so it won't be trimmed during serialization
         node.fromXslText = true;
@@ -4023,7 +4027,7 @@ export class Xslt {
      */
     protected validateStylesheetAttributes(stylesheetElement: XNode, context: ExprContext): void {
         const attributes = stylesheetElement.childNodes.filter((n) => n.nodeType === DOM_ATTRIBUTE_NODE);
-        const validAttributes = ['version', 'id', 'extension-element-prefixes', 'exclude-result-prefixes', 'default-collation'];
+        const validAttributes = ['version', 'id', 'extension-element-prefixes', 'exclude-result-prefixes', 'default-collation', 'expand-text'];
         const validNamespaceAttributes = ['xmlns']; // xmlns and xmlns:* attributes
 
         let versionFound = false;
@@ -5169,9 +5173,9 @@ export class Xslt {
             return;
         }
 
-        // Text is expanded in version 3.0, but not in a CDATA section:
+        // Without `expand-text`, text is expanded in version 3.0, but not in a CDATA section:
         // the braces of a script or a style sheet are no expressions.
-        const expand = template.nodeType === DOM_TEXT_NODE;
+        const expand = this.getExpandText(template) ?? template.nodeType === DOM_TEXT_NODE;
         this.appendText(
             expand && this.supportsTextValueTemplates()
                 ? this.xsltTextValueTemplate(template.nodeValue, context)
@@ -5189,6 +5193,41 @@ export class Xslt {
 
     private supportsTextValueTemplates(): boolean {
         return !!this.version && parseFloat(this.version) >= 3.0;
+    }
+
+    /**
+     * Finds the `expand-text` value in effect for a node of the stylesheet: the one of the
+     * nearest element that has it, written `xsl:expand-text` on literal result elements.
+     * @see [XSLT 3.0] section 5.6.2
+     * @param template The node of the stylesheet.
+     * @returns The value, or `undefined` if no element has the attribute.
+     */
+    private getExpandText(template: XNode): boolean | undefined {
+        for (let element = template; element; element = element.parentNode) {
+            if (element.nodeType !== DOM_ELEMENT_NODE) {
+                continue;
+            }
+
+            const isInstruction = this.isXsltElement(element);
+            const attribute = element.childNodes.find(
+                (a: XNode) => a?.nodeType === DOM_ATTRIBUTE_NODE &&
+                    (isInstruction ? a.nodeName === 'expand-text' : this.isXsltElement(a, 'expand-text'))
+            );
+            if (!attribute) {
+                continue;
+            }
+
+            const value = attribute.nodeValue.trim();
+            if (['yes', 'true', '1'].includes(value)) {
+                return true;
+            }
+            if (['no', 'false', '0'].includes(value)) {
+                return false;
+            }
+            throw new Error(`XTSE0020: Invalid value for expand-text: "${attribute.nodeValue}". It must be "yes" or "no".`);
+        }
+
+        return undefined;
     }
 
     /**
