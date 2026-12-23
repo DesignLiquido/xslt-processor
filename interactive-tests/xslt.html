@@ -31,72 +31,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                    },
-                    colors: {
-                        editor: {
-                            bg: '#1e1e1e',
-                            border: '#3c3c3c'
-                        }
-                    }
-                }
-            }
-        }
-    </script>
-    <style>
-        body {
-            font-family: 'Inter', sans-serif;
-        }
-        .gradient-bg {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        }
-        .dark .gradient-bg {
-            background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%);
-        }
-        .glass-effect {
-            backdrop-filter: blur(15px);
-            -webkit-backdrop-filter: blur(15px);
-        }
-        .glow {
-            box-shadow: 0 0 30px rgba(102, 126, 234, 0.4);
-        }
-        .dark .glow {
-            box-shadow: 0 0 30px rgba(99, 102, 241, 0.4);
-        }
-        .theme-toggle {
-            position: fixed;
-            top: 1rem;
-            right: 1rem;
-            z-index: 50;
-        }
-        .editor-container {
-            height: 300px;
-            border: 1px solid #3c3c3c;
-            border-radius: 0.375rem;
-            overflow: hidden;
-        }
-        .output-editor {
-            height: 350px;
-        }
-    </style>
+    <link rel="stylesheet" href="site.css">
 </head>
-<body class="gradient-bg text-gray-100 min-h-screen">
-    <!-- Theme Toggle -->
-    <button onclick="toggleTheme()" class="theme-toggle p-2 rounded-lg bg-white/10 glass-effect hover:bg-white/20 transition-colors">
-        <svg id="theme-icon-light" class="w-6 h-6 text-white hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path>
-        </svg>
-        <svg id="theme-icon-dark" class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>
-        </svg>
-    </button>
-
+<body>
     <div class="container mx-auto px-4 py-8 max-w-7xl">
         <!-- Header -->
         <header class="mb-8 flex items-center justify-between">
@@ -110,13 +47,33 @@
             </a>
         </header>
 
+        <!-- Use Case -->
+        <div class="flex flex-wrap items-end gap-4 mb-2">
+            <div>
+                <label for="example-select" class="block text-sm font-medium text-gray-300 mb-2">Use case</label>
+                <select id="example-select" class="field px-3 py-2"></select>
+            </div>
+            <div>
+                <label for="method-select" class="block text-sm font-medium text-gray-300 mb-2">Default output method</label>
+                <select id="method-select" class="field px-3 py-2" title="The outputMethod option. An xsl:output in the stylesheet overrides it.">
+                    <option>xml</option>
+                    <option>html</option>
+                    <option>xhtml</option>
+                    <option>text</option>
+                    <option>json</option>
+                    <option>adaptive</option>
+                </select>
+            </div>
+        </div>
+        <p id="example-description" class="text-gray-400 text-sm mb-6"></p>
+
         <!-- Input Section -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
             <!-- XML Input -->
             <div>
                 <div class="flex items-center justify-between mb-2">
                     <label class="text-sm font-medium text-gray-300">XML Input</label>
-                    <span class="text-xs text-gray-500 font-mono">XML</span>
+                    <span class="text-xs text-gray-400 font-mono">XML</span>
                 </div>
                 <div id="xml-editor" class="editor-container"></div>
             </div>
@@ -125,7 +82,7 @@
             <div>
                 <div class="flex items-center justify-between mb-2">
                     <label class="text-sm font-medium text-gray-300">XSLT Stylesheet</label>
-                    <span class="text-xs text-gray-500 font-mono">XML</span>
+                    <span class="text-xs text-gray-400 font-mono">XML</span>
                 </div>
                 <div id="xslt-editor" class="editor-container"></div>
             </div>
@@ -148,27 +105,22 @@
 
         <!-- Output Section -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <!-- HTML Output -->
+            <!-- Output -->
             <div>
                 <div class="flex items-center justify-between mb-2">
-                    <label class="text-sm font-medium text-gray-300">HTML Output</label>
-                    <span class="text-xs text-gray-500 font-mono">HTML</span>
+                    <label class="text-sm font-medium text-gray-300">Output</label>
+                    <span id="output-method" class="text-xs text-gray-400 font-mono"></span>
                 </div>
-                <div id="html-editor" class="editor-container output-editor"></div>
+                <div id="output-editor" class="editor-container"></div>
             </div>
 
             <!-- Rendered Preview -->
             <div>
                 <div class="flex items-center justify-between mb-2">
-                    <label class="text-sm font-medium text-gray-300">Rendered Preview</label>
-                    <span class="text-xs text-gray-500">Live</span>
+                    <label class="text-sm font-medium text-gray-300">Preview</label>
+                    <span class="text-xs text-gray-400">Ctrl+Enter to transform</span>
                 </div>
-                <div
-                    id="preview"
-                    class="output-editor bg-white text-gray-900 rounded-md p-4 overflow-auto border border-gray-600"
-                >
-                    <p class="text-gray-400 italic">Output will appear here...</p>
-                </div>
+                <iframe id="preview" title="Rendered preview" sandbox="" class="editor-container w-full bg-white"></iframe>
             </div>
         </div>
 
@@ -186,7 +138,7 @@
         </div>
 
         <!-- Footer -->
-        <footer class="mt-12 pt-6 border-t border-white/20 text-center text-gray-300 text-sm">
+        <footer class="mt-12 pt-6 border-t border-gray-800 text-center text-gray-300 text-sm">
             <p class="mb-2">
                 <a href="https://designliquido.github.io/" target="_blank" class="text-white hover:text-blue-300 font-semibold">Design Liquido</a>
             </p>
@@ -198,8 +150,9 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs/loader.min.js"></script>
 
     <!-- XSLT Processor -->
-    <script src="https://www.unpkg.com/xslt-processor@5/dist/umd/xslt-processor.global.js" onerror="console.error('Failed to load XSLT processor library')"></script>
+    <script src="https://www.unpkg.com/xslt-processor@6/dist/umd/xslt-processor.global.js" onerror="console.error('Failed to load XSLT processor library')"></script>
 
+    <script src="examples.js"></script>
     <script>
         // Wait for XsltProcessor to be available
         window.addEventListener('DOMContentLoaded', () => {
@@ -210,23 +163,63 @@
             }
         });
 
-        let xmlEditor, xsltEditor, htmlEditor;
+        let xmlEditor, xsltEditor, outputEditor;
 
-        const defaultXml = `<page>
-    <message>Hello World.</message>
-</page>`;
+        const exampleSelect = document.getElementById('example-select');
+        const methodSelect = document.getElementById('method-select');
+        for (const example of XSLT_EXAMPLES) {
+            exampleSelect.add(new Option(`${example.title} (XSLT ${example.version})`, example.id));
+        }
 
-        const defaultXslt = `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
-    <xsl:template match="/">
-        <xsl:apply-templates select="/page/message"/>
-    </xsl:template>
+        function loadExample(id) {
+            const example = XSLT_EXAMPLES.find((e) => e.id === id) || XSLT_EXAMPLES[0];
+            exampleSelect.value = example.id;
+            methodSelect.value = example.outputMethod || 'xml';
+            document.getElementById('example-description').textContent = example.description;
+            xmlEditor.setValue(example.xml);
+            xsltEditor.setValue(example.xslt);
+            transformXslt();
+        }
 
-    <xsl:template match="/page/message">
-        <div style="color: green; font-size: 24px;">
-            <xsl:value-of select="."/>
-        </div>
-    </xsl:template>
-</xsl:stylesheet>`;
+        exampleSelect.addEventListener('change', () => {
+            try {
+                history.replaceState(null, '', `?example=${exampleSelect.value}`);
+            } catch {
+                // Not allowed when the page is opened from the file system.
+            }
+            loadExample(exampleSelect.value);
+        });
+
+        function escapeHtml(text) {
+            return text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        }
+
+        // `<xsl:output>` takes precedence over the option, as in the library.
+        function declaredMethod(stylesheet) {
+            const match = /<xsl:output\b[^>]*\smethod\s*=\s*["'](\w+)["']/.exec(stylesheet);
+            return match && match[1];
+        }
+
+        function showOutput(output, declared) {
+            const method = declared || methodSelect.value;
+            let text = output;
+            if (method === 'json') {
+                try {
+                    text = JSON.stringify(JSON.parse(output), null, 2);
+                } catch {
+                    // Show the output as it is.
+                }
+            }
+            const language = { json: 'json', text: 'plaintext', html: 'html', xhtml: 'html' }[method] || 'xml';
+            document.getElementById('output-method').textContent = method;
+            monaco.editor.setModelLanguage(outputEditor.getModel(), language);
+            outputEditor.setValue(text);
+
+            const rendered = language === 'html' || (!declared && language === 'xml');
+            document.getElementById('preview').srcdoc = rendered
+                ? `<style>body { font-family: sans-serif; }</style>${output}`
+                : `<pre style="white-space: pre-wrap">${escapeHtml(text)}</pre>`;
+        }
 
         // Initialize Monaco Editor
         require.config({ paths: { vs: 'https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs' } });
@@ -238,7 +231,7 @@
                 inherit: true,
                 rules: [],
                 colors: {
-                    'editor.background': '#1e1e1e',
+                    'editor.background': '#11131a',
                 }
             });
 
@@ -257,17 +250,17 @@
 
             xmlEditor = monaco.editor.create(document.getElementById('xml-editor'), {
                 ...commonOptions,
-                value: defaultXml,
+                value: '',
                 language: 'xml'
             });
 
             xsltEditor = monaco.editor.create(document.getElementById('xslt-editor'), {
                 ...commonOptions,
-                value: defaultXslt,
+                value: '',
                 language: 'xml'
             });
 
-            htmlEditor = monaco.editor.create(document.getElementById('html-editor'), {
+            outputEditor = monaco.editor.create(document.getElementById('output-editor'), {
                 ...commonOptions,
                 value: '',
                 language: 'html',
@@ -281,13 +274,14 @@
                     transformXslt();
                 }
             });
+
+            loadExample(new URLSearchParams(location.search).get('example'));
         });
 
         async function transformXslt() {
             const btn = document.getElementById('transform-btn');
             const errorContainer = document.getElementById('error-container');
             const errorMessage = document.getElementById('error-message');
-            const preview = document.getElementById('preview');
 
             // Reset error state
             errorContainer.classList.add('hidden');
@@ -310,17 +304,18 @@
 
                 const xmlParser = new XsltProcessor.XmlParser();
                 const xml = xmlParser.xmlParse(xmlEditor.getValue());
-                const xslt = xmlParser.xmlParse(xsltEditor.getValue());
-                const xsltClass = new XsltProcessor.Xslt();
+                const stylesheet = xsltEditor.getValue();
+                const xslt = xmlParser.xmlParse(stylesheet);
+                const xsltClass = new XsltProcessor.Xslt({ outputMethod: methodSelect.value });
 
-                const html = await xsltClass.xsltProcess(xml, xslt);
+                const output = await xsltClass.xsltProcess(xml, xslt);
 
-                htmlEditor.setValue(html);
-                preview.innerHTML = html;
+                showOutput(output, declaredMethod(stylesheet));
             } catch (error) {
                 errorContainer.classList.remove('hidden');
                 errorMessage.textContent = error.message || String(error);
-                preview.innerHTML = '<p class="text-red-500 italic">Transformation failed</p>';
+                outputEditor.setValue('');
+                document.getElementById('preview').srcdoc = '<p style="font-family: sans-serif">Transformation failed</p>';
             } finally {
                 // Reset button
                 btn.disabled = false;

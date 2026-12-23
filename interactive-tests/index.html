@@ -6,9 +6,9 @@
     <title>XSLT Processor - Interactive Demos | Design Liquido</title>
 
     <!-- Design Liquido Branding Meta Tags -->
-    <meta name="description" content="Interactive XSLT and XPath demonstration tools by Design Liquido">
+    <meta name="description" content="Transform XML with XSLT and query it with XPath in JavaScript. Try live use cases in your browser.">
     <meta property="og:title" content="XSLT Processor - Interactive Demos">
-    <meta property="og:description" content="Interactive XSLT and XPath demonstration tools by Design Liquido">
+    <meta property="og:description" content="Transform XML with XSLT and query it with XPath in JavaScript. Try live use cases in your browser.">
     <meta property="og:image" content="https://designliquido.github.io/imagens/logo-og.png">
     <meta property="og:url" content="https://designliquido.github.io/">
     <meta property="og:site_name" content="Design Liquido">
@@ -31,214 +31,99 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
     <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                    }
-                }
-            }
-        }
-    </script>
-    <style>
-        body {
-            font-family: 'Inter', sans-serif;
-            min-height: 100vh;
-        }
-        .gradient-bg {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-        }
-        .dark .gradient-bg {
-            background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%);
-        }
-        .glass-effect {
-            backdrop-filter: blur(15px);
-            -webkit-backdrop-filter: blur(15px);
-        }
-        .hover-lift {
-            transition: transform 0.3s ease, box-shadow 0.3s ease;
-        }
-        .hover-lift:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
-        }
-        .glow {
-            box-shadow: 0 0 30px rgba(102, 126, 234, 0.4);
-        }
-        .dark .glow {
-            box-shadow: 0 0 30px rgba(99, 102, 241, 0.4);
-        }
-        /* Theme toggle */
-        .theme-toggle {
-            position: fixed;
-            top: 1rem;
-            right: 1rem;
-            z-index: 50;
-        }
-    </style>
+    <link rel="stylesheet" href="site.css">
 </head>
-<body class="gradient-bg">
-    <!-- Theme Toggle -->
-    <button onclick="toggleTheme()" class="theme-toggle p-2 rounded-lg bg-white/10 glass-effect hover:bg-white/20 transition-colors">
-        <svg id="theme-icon-light" class="w-6 h-6 text-white hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path>
-        </svg>
-        <svg id="theme-icon-dark" class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"></path>
-        </svg>
-    </button>
+<body>
+    <main class="max-w-5xl mx-auto px-4 py-12">
+        <header class="mb-12">
+            <a href="https://designliquido.github.io/" target="_blank" class="inline-block mb-6">
+                <img src="https://designliquido.github.io/imagens/logo.png" alt="Design Liquido" class="h-14 hover:opacity-80 transition-opacity">
+            </a>
+            <h1 class="text-4xl md:text-5xl font-bold text-white mb-4">XSLT Processor</h1>
+            <p class="text-lg text-gray-300 max-w-2xl mb-6">Transform XML with XSLT and query it with XPath, in Node.js, browsers and web workers. Written in JavaScript, without native library dependencies.</p>
+            <pre class="panel inline-block max-w-full px-4 py-3 text-sm text-gray-200 overflow-x-auto"><code>npm install xslt-processor</code></pre>
+        </header>
 
-    <div class="min-h-screen flex items-center justify-center py-12 px-4">
-        <div class="max-w-2xl w-full">
-            <!-- Header -->
-            <div class="text-center mb-12">
-                <a href="https://designliquido.github.io/" target="_blank" class="inline-block mb-6">
-                    <img src="https://designliquido.github.io/imagens/logo.png" alt="Design Liquido" class="h-16 mx-auto hover:opacity-80 transition-opacity">
-                </a>
-                <h1 class="text-5xl font-bold text-white mb-4">XSLT Processor</h1>
-                <p class="text-xl text-gray-300 mb-2">JavaScript XSLT & XPath Processor</p>
-                <p class="text-gray-400">Interactive demonstration tools</p>
-            </div>
+        <section class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-14" aria-label="Tools">
+            <a href="xslt.html" class="panel p-6 flex flex-col">
+                <h2 class="text-xl font-semibold text-white mb-2">XSLT Transformer</h2>
+                <p class="text-gray-400 text-sm mb-4 flex-1">Edit an XML document and a stylesheet, and see the output and its preview.</p>
+                <span class="text-blue-400 font-medium flex items-center">Open transformer<svg class="w-5 h-5 ml-1" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg></span>
+            </a>
+            <a href="xpath.html" class="panel p-6 flex flex-col">
+                <h2 class="text-xl font-semibold text-white mb-2">XPath Tester</h2>
+                <p class="text-gray-400 text-sm mb-4 flex-1">Evaluate XPath expressions, from simple paths to XPath 3.1 functions.</p>
+                <span class="text-blue-400 font-medium flex items-center">Open tester<svg class="w-5 h-5 ml-1" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg></span>
+            </a>
+            <a href="docs/index.html" class="panel p-6 flex flex-col">
+                <h2 class="text-xl font-semibold text-white mb-2">API Documentation</h2>
+                <p class="text-gray-400 text-sm mb-4 flex-1">Classes, options and functions exported by the library.</p>
+                <span class="text-blue-400 font-medium flex items-center">Read the docs<svg class="w-5 h-5 ml-1" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg></span>
+            </a>
+        </section>
 
-            <!-- Demo Cards -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-                <!-- XSLT Demo -->
-                <a href="xslt.html" class="group">
-                    <div class="bg-white/10 glass-effect rounded-lg shadow-lg p-8 hover-lift glow h-full flex flex-col justify-center">
-                        <div class="text-4xl mb-4">🔄</div>
-                        <h2 class="text-2xl font-bold text-white mb-2 group-hover:text-blue-400 transition-colors">XSLT Transformer</h2>
-                        <p class="text-gray-400 mb-4">Transform XML documents using XSLT stylesheets. Test your transformations in real-time with syntax highlighting and formatted output.</p>
-                        <div class="text-blue-400 font-semibold flex items-center group-hover:translate-x-2 transition-transform">
-                            Open Demo
-                            <svg class="w-5 h-5 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                            </svg>
-                        </div>
-                    </div>
-                </a>
+        <section class="mb-14">
+            <h2 class="text-2xl font-bold text-white mb-2">Use cases</h2>
+            <p class="text-gray-400 mb-6">Each one opens in the transformer, ready to run and edit.</p>
+            <div id="use-cases" class="grid grid-cols-1 sm:grid-cols-2 gap-4"></div>
+            <noscript><p class="text-gray-400">Enable JavaScript to see the use cases.</p></noscript>
+        </section>
 
-                <!-- XPath Demo -->
-                <a href="xpath.html" class="group">
-                    <div class="bg-white/10 glass-effect rounded-lg shadow-lg p-8 hover-lift glow h-full flex flex-col justify-center">
-                        <div class="text-4xl mb-4">🔍</div>
-                        <h2 class="text-2xl font-bold text-white mb-2 group-hover:text-blue-400 transition-colors">XPath Tester</h2>
-                        <p class="text-gray-400 mb-4">Evaluate XPath expressions against XML documents. Explore nodes, test predicates, and understand XPath query results with detailed output.</p>
-                        <div class="text-blue-400 font-semibold flex items-center group-hover:translate-x-2 transition-transform">
-                            Open Demo
-                            <svg class="w-5 h-5 ml-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                            </svg>
-                        </div>
-                    </div>
-                </a>
-            </div>
-
-            <!-- Documentation Card -->
-            <div class="mb-8">
-                <a href="docs/index.html" class="group block">
-                    <div class="bg-white/10 glass-effect rounded-lg shadow-lg p-8 hover-lift glow">
-                        <div class="flex items-center">
-                            <div class="text-4xl mr-6">📚</div>
-                            <div class="flex-1">
-                                <h2 class="text-2xl font-bold text-white mb-2 group-hover:text-blue-400 transition-colors">API Documentation</h2>
-                                <p class="text-gray-400">Complete API reference for XSLT 1.0, 2.0 & 3.0 with examples, function signatures, and implementation guides.</p>
-                            </div>
-                            <div class="text-blue-400 font-semibold flex items-center group-hover:translate-x-2 transition-transform ml-4">
-                                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                                </svg>
-                            </div>
-                        </div>
-                    </div>
-                </a>
-            </div>
-
-            <!-- Features -->
-            <div class="bg-white/10 glass-effect rounded-lg shadow-lg p-8 mb-8">
-                <h2 class="text-2xl font-bold text-white mb-6">Features</h2>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div class="flex items-start">
-                        <svg class="w-6 h-6 text-green-400 mr-3 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path>
-                        </svg>
-                        <div>
-                            <h3 class="text-white font-semibold">XSLT 1.0, 2.0 & 3.0</h3>
-                            <p class="text-gray-400 text-sm">Full XSLT stylesheet support</p>
-                        </div>
-                    </div>
-                    <div class="flex items-start">
-                        <svg class="w-6 h-6 text-green-400 mr-3 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path>
-                        </svg>
-                        <div>
-                            <h3 class="text-white font-semibold">XPath 1.0, 2.0 & 3.0</h3>
-                            <p class="text-gray-400 text-sm">Complete XPath implementation</p>
-                        </div>
-                    </div>
-                    <div class="flex items-start">
-                        <svg class="w-6 h-6 text-green-400 mr-3 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path>
-                        </svg>
-                        <div>
-                            <h3 class="text-white font-semibold">Browser Ready</h3>
-                            <p class="text-gray-400 text-sm">Works in all modern browsers</p>
-                        </div>
-                    </div>
-                    <div class="flex items-start">
-                        <svg class="w-6 h-6 text-green-400 mr-3 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"></path>
-                        </svg>
-                        <div>
-                            <h3 class="text-white font-semibold">No Dependencies</h3>
-                            <p class="text-gray-400 text-sm">Lightweight and self-contained</p>
-                        </div>
-                    </div>
+        <section class="mb-14">
+            <h2 class="text-2xl font-bold text-white mb-6">Features</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-6">
+                <div>
+                    <h3 class="text-white font-semibold">XSLT 1.0, plus 2.0 and 3.0 features</h3>
+                    <p class="text-gray-400 text-sm mt-1">Grouping, iteration, accumulators, <code>xsl:try</code> and text value templates. See the <a class="text-blue-400 hover:text-blue-300" href="https://github.com/DesignLiquido/xslt-processor/blob/main/TODO.md">list of what is missing</a>.</p>
+                </div>
+                <div>
+                    <h3 class="text-white font-semibold">Six output methods</h3>
+                    <p class="text-gray-400 text-sm mt-1">XML, HTML, XHTML, text, JSON and adaptive.</p>
+                </div>
+                <div>
+                    <h3 class="text-white font-semibold">Typed parameters</h3>
+                    <p class="text-gray-400 text-sm mt-1">Pass strings, numbers, booleans and whole documents to a stylesheet.</p>
+                </div>
+                <div>
+                    <h3 class="text-white font-semibold">Control over external files</h3>
+                    <p class="text-gray-400 text-sm mt-1">Decide how <code>xsl:import</code>, <code>xsl:include</code> and <code>document()</code> load files, or block them.</p>
                 </div>
             </div>
+        </section>
 
-            <!-- Footer -->
-            <div class="text-center text-gray-300">
-                <div class="mb-4">
-                    <a href="https://designliquido.github.io/" target="_blank" class="text-white hover:text-blue-300 font-semibold">Design Liquido</a>
-                </div>
-                <p class="mb-2 text-gray-400">XSLT Processor v4.6.1</p>
-                <p class="text-sm text-gray-400">
-                    <a href="https://github.com/DesignLiquido/xslt-processor" class="text-blue-400 hover:text-blue-300">View on GitHub</a>
-                    •
-                    <a href="docs/index.html" class="text-blue-400 hover:text-blue-300">API Docs</a>
-                    •
-                    <a href="https://www.npmjs.com/package/xslt-processor" class="text-blue-400 hover:text-blue-300">npm</a>
-                </p>
-            </div>
-        </div>
-    </div>
+        <footer class="pt-6 border-t border-gray-800 text-sm text-gray-400 flex flex-wrap items-center gap-x-6 gap-y-3">
+            <a href="https://designliquido.github.io/" target="_blank" class="text-white hover:text-blue-300 font-semibold">Design Liquido</a>
+            <a href="https://github.com/DesignLiquido/xslt-processor" class="text-blue-400 hover:text-blue-300">GitHub</a>
+            <a href="https://www.npmjs.com/package/xslt-processor" class="text-blue-400 hover:text-blue-300">npm</a>
+            <a href="https://github.com/DesignLiquido/xslt-processor/releases"><img src="https://img.shields.io/npm/v/xslt-processor" alt="Latest version on npm"></a>
+        </footer>
+    </main>
 
-    <!-- Theme Toggle Script -->
+    <script src="examples.js"></script>
     <script>
-        function toggleTheme() {
-            const html = document.documentElement;
-            const isDark = html.classList.toggle('dark');
-            localStorage.setItem('theme', isDark ? 'dark' : 'light');
-            updateThemeIcon(isDark);
-        }
+        const useCases = document.getElementById('use-cases');
+        for (const example of XSLT_EXAMPLES) {
+            const card = document.createElement('a');
+            card.href = `xslt.html?example=${example.id}`;
+            card.className = 'panel p-5 block';
 
-        function updateThemeIcon(isDark) {
-            document.getElementById('theme-icon-light').classList.toggle('hidden', !isDark);
-            document.getElementById('theme-icon-dark').classList.toggle('hidden', isDark);
-        }
+            const heading = document.createElement('div');
+            heading.className = 'flex items-baseline justify-between gap-4 mb-1';
+            const title = document.createElement('h3');
+            title.className = 'text-white font-semibold';
+            title.textContent = example.title;
+            const version = document.createElement('span');
+            version.className = 'text-xs text-gray-400 whitespace-nowrap';
+            version.textContent = `XSLT ${example.version}`;
+            heading.append(title, version);
 
-        // Initialize theme from localStorage
-        (function() {
-            const savedTheme = localStorage.getItem('theme');
-            const isDark = savedTheme === 'dark';
-            if (isDark) {
-                document.documentElement.classList.add('dark');
-            }
-            updateThemeIcon(isDark);
-        })();
+            const description = document.createElement('p');
+            description.className = 'text-gray-400 text-sm';
+            description.textContent = example.description;
+
+            card.append(heading, description);
+            useCases.append(card);
+        }
     </script>
 </body>
 </html>
