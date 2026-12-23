@@ -5,6 +5,9 @@
     "github": {
         "release": true
     },
+    "npm": {
+        "timeout": 60
+    },
     "hooks": {
         "before:init": ["yarn build"]
     }
