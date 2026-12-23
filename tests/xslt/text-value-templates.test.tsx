@@ -482,7 +482,7 @@ describe('XSLT 3.0 Text Value Templates', () => {
         const template = (content: string) => `<xsl:template match="/">${content}</xsl:template>`;
 
         it('should skip braces in string literals', async () => {
-            expect(await transform(template(`<p>{concat('{', 1 + 1, "}")}</p>`))).toBe('<p>{2}</p>');
+            expect(await transform(template(`<p>{concat('{', 1 + 1)}-{concat("}", 3)}</p>`))).toBe('<p>{2-}3</p>');
         });
 
         it('should match the braces of an expression in pairs', async () => {
