@@ -3,42 +3,34 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>XPath Tester - Interactive Test</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <title>XPath Tester - Interactive Test | Design Liquido</title>
+    <meta name="description" content="Interactive XPath expression evaluation tool by Design Liquido">
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/png" href="https://designliquido.github.io/imagens/logo.png">
+
+    <!-- Google Analytics -->
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-RD4Q6L45K6"></script>
     <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        editor: {
-                            bg: '#1e1e1e',
-                            border: '#3c3c3c'
-                        }
-                    }
-                }
-            }
-        }
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){dataLayer.push(arguments);}
+        gtag('js', new Date());
+        gtag('config', 'G-RD4Q6L45K6');
     </script>
-    <style>
-        .editor-container {
-            height: 350px;
-            border: 1px solid #3c3c3c;
-            border-radius: 0.375rem;
-            overflow: hidden;
-        }
-        .result-item {
-            transition: all 0.2s ease;
-        }
-        .result-item:hover {
-            background-color: rgba(59, 130, 246, 0.1);
-        }
-    </style>
+
+    <!-- Inter Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="site.css">
 </head>
-<body class="bg-gray-900 text-gray-100 min-h-screen">
+<body>
     <div class="container mx-auto px-4 py-8 max-w-7xl">
         <!-- Header -->
         <header class="mb-8">
+            <a href="index.html" class="text-gray-300 hover:text-white text-sm mb-2 inline-block">&larr; Back to Demos</a>
             <h1 class="text-3xl font-bold text-white mb-2">XPath Tester</h1>
             <p class="text-gray-400">Interactive XPath expression evaluation tool</p>
         </header>
@@ -46,14 +38,14 @@
         <!-- XPath Input Section -->
         <div class="mb-6">
             <div class="flex items-center justify-between mb-2">
-                <label class="text-sm font-medium text-gray-300">XPath Expression</label>
-                <span class="text-xs text-gray-500">Press Ctrl+Enter to evaluate</span>
+                <label for="xpath-input" class="text-sm font-medium text-gray-300">XPath Expression</label>
+                <span class="text-xs text-gray-400">Press Ctrl+Enter to evaluate</span>
             </div>
             <div class="flex gap-4">
                 <input
                     type="text"
                     id="xpath-input"
-                    class="flex-1 px-4 py-3 bg-editor-bg border border-editor-border rounded-lg text-white font-mono text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    class="flex-1 px-4 py-3 field min-w-0 font-mono text-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                     placeholder="Enter XPath expression (e.g., //book/title)"
                     value="//book/title"
                 />
@@ -72,17 +64,8 @@
 
         <!-- Example Expressions -->
         <div class="mb-6">
-            <label class="text-xs font-medium text-gray-500 mb-2 block">Quick Examples:</label>
-            <div class="flex flex-wrap gap-2">
-                <button onclick="setXPath('//book')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">//book</button>
-                <button onclick="setXPath('//book/title')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">//book/title</button>
-                <button onclick="setXPath('//book[@category]')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">//book[@category]</button>
-                <button onclick="setXPath('//book[price>30]')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">//book[price>30]</button>
-                <button onclick="setXPath('//author/text()')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">//author/text()</button>
-                <button onclick="setXPath('count(//book)')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">count(//book)</button>
-                <button onclick="setXPath('//book[1]')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">//book[1]</button>
-                <button onclick="setXPath('//book[last()]')" class="px-3 py-1 bg-gray-700 hover:bg-gray-600 text-gray-300 text-sm rounded-md transition-colors">//book[last()]</button>
-            </div>
+            <h2 class="text-sm font-medium text-gray-300 mb-2">Use cases</h2>
+            <div id="examples" class="flex flex-wrap gap-2"></div>
         </div>
 
         <!-- Main Content -->
@@ -91,7 +74,7 @@
             <div>
                 <div class="flex items-center justify-between mb-2">
                     <label class="text-sm font-medium text-gray-300">XML Document</label>
-                    <span class="text-xs text-gray-500 font-mono">XML</span>
+                    <span class="text-xs text-gray-400 font-mono">XML</span>
                 </div>
                 <div id="xml-editor" class="editor-container"></div>
             </div>
@@ -100,13 +83,13 @@
             <div>
                 <div class="flex items-center justify-between mb-2">
                     <label class="text-sm font-medium text-gray-300">Results</label>
-                    <span id="result-count" class="text-xs text-gray-500"></span>
+                    <span id="result-count" class="text-xs text-gray-400"></span>
                 </div>
                 <div
                     id="results"
-                    class="editor-container bg-gray-800 rounded-lg p-4 overflow-auto"
+                    class="editor-container panel p-4 !overflow-auto"
                 >
-                    <p class="text-gray-500 italic">Results will appear here...</p>
+                    <p class="text-gray-400 italic">Results will appear here...</p>
                 </div>
             </div>
         </div>
@@ -125,7 +108,7 @@
         </div>
 
         <!-- Footer -->
-        <footer class="mt-12 pt-6 border-t border-gray-700 text-center text-gray-500 text-sm">
+        <footer class="mt-12 pt-6 border-t border-gray-800 text-center text-gray-400 text-sm">
             <p>Powered by <a href="https://github.com/DesignLiquido/xslt-processor" class="text-blue-400 hover:text-blue-300">xslt-processor</a></p>
         </footer>
     </div>
@@ -134,10 +117,34 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs/loader.min.js"></script>
 
     <!-- XSLT Processor -->
-    <script src="https://www.unpkg.com/xslt-processor@5/dist/umd/xslt-processor.global.js"></script>
+    <script src="https://www.unpkg.com/xslt-processor@6/dist/umd/xslt-processor.global.js"></script>
 
     <script>
         let xmlEditor;
+
+        const XPATH_EXAMPLES = [
+            ['Select elements', '//book/title'],
+            ['Select attributes', '//book/@category'],
+            ['Filter by value', '//book[price > 30]'],
+            ['Search text', "//book[contains(title, 'XML')]"],
+            ['Last item', '//book[last()]'],
+            ['Total', 'sum(//price)'],
+            ['Average', 'avg(//price)'],
+            ['Join text', "string-join(//title, ', ')"],
+            ['Regular expression', "//title[matches(., '^Learn')]"],
+            ['Condition', "if (count(//book) > 3) then 'many' else 'few'"],
+            ['Most expensive', 'let $m := max(//price) return //book[price = $m]/title'],
+            ['Arrow operator', '//title => count()'],
+            ['Validate', 'not(//book[price > 100])']
+        ];
+        for (const [label, expression] of XPATH_EXAMPLES) {
+            const button = document.createElement('button');
+            button.className = 'field px-3 py-1 text-sm hover:border-blue-500';
+            button.textContent = label;
+            button.title = expression;
+            button.addEventListener('click', () => setXPath(expression));
+            document.getElementById('examples').append(button);
+        }
 
         const defaultXml = `<?xml version="1.0" encoding="UTF-8"?>
 <bookstore>
@@ -177,7 +184,7 @@
                 inherit: true,
                 rules: [],
                 colors: {
-                    'editor.background': '#1e1e1e',
+                    'editor.background': '#11131a',
                 }
             });
 
@@ -211,6 +218,8 @@
                     evaluateXPath();
                 }
             });
+
+            evaluateXPath();
         });
 
         function setXPath(expr) {
@@ -324,7 +333,7 @@
             resultCount.textContent = '';
 
             if (!xpathExpr) {
-                resultsDiv.innerHTML = '<p class="text-gray-500 italic">Enter an XPath expression</p>';
+                resultsDiv.innerHTML = '<p class="text-gray-400 italic">Enter an XPath expression</p>';
                 return;
             }
 
@@ -350,6 +359,8 @@
                 // Use the XPath class from the bundle
                 const xPath = new XsltProcessor.XPath();
                 const exprContext = new XsltProcessor.ExprContext([xmlDoc]);
+                // Enables XPath 3.1 syntax. The default is XPath 1.0.
+                exprContext.xsltVersion = '3.0';
                 const result = xPath.xPathEval(xpathExpr, exprContext);
 
                 let html = '';
@@ -379,7 +390,7 @@
                     count = nodes.length;
 
                     if (nodes.length === 0) {
-                        html = '<p class="text-gray-500 italic">No matches found</p>';
+                        html = '<p class="text-gray-400 italic">No matches found</p>';
                     } else {
                         html = nodes.map((n, i) => {
                             const content = nodeToString(n);
@@ -387,14 +398,14 @@
                             return `<div class="result-item p-3 bg-gray-700/50 rounded-lg mb-2">
                                 <div class="flex items-center justify-between mb-2">
                                     <span class="text-blue-400 text-xs font-medium">Match ${i + 1}</span>
-                                    <span class="text-gray-500 text-xs">${n.nodeName}</span>
+                                    <span class="text-gray-400 text-xs">${n.nodeName}</span>
                                 </div>
                                 <pre class="text-green-400 font-mono text-sm whitespace-pre-wrap overflow-x-auto">${escapeHtml(formatted)}</pre>
                             </div>`;
                         }).join('');
                     }
                 } else {
-                    html = '<p class="text-gray-500 italic">Unknown result type</p>';
+                    html = '<p class="text-gray-400 italic">Unknown result type</p>';
                 }
 
                 resultsDiv.innerHTML = html;
