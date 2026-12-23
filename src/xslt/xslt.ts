@@ -818,8 +818,7 @@ export class Xslt {
                     }
                 } else {
                     // No matching template - use built-in behavior (copy text)
-                    const oldTextNodeContext = context.clone([currentNode], 0);
-                    this.commonLogicTextNode(oldTextNodeContext, currentNode, output);
+                    this.copySourceText(currentNode, output);
                 }
             } else {
                 // For non-text nodes, select the BEST matching template based on priority
@@ -883,7 +882,7 @@ export class Xslt {
                         await this.applyBuiltInTemplate(currentNode, expandedTemplates, effectiveMode, paramContext, output);
                     } else if (currentNode.nodeType === DOM_TEXT_NODE) {
                         // Built-in template for text nodes: copy text content
-                        this.commonLogicTextNode(clonedContext, currentNode, output);
+                        this.copySourceText(currentNode, output);
                     }
                 }
             }
@@ -977,7 +976,7 @@ export class Xslt {
                     }
                 } else {
                     // Built-in text template: copy text
-                    this.commonLogicTextNode(textContext, childNode, output);
+                    this.copySourceText(childNode, output);
                 }
             } else {
                 // For element nodes, recursively select best template
@@ -5146,35 +5145,50 @@ export class Xslt {
     }
 
     /**
-     * This logic is used in two different places:
-     * - `xsltPassThrough`, if the template asks this library to write a text node;
-     * - `xsltProcessContext`, `apply-templates` operation, when the current node is text.
-     *
-     * Text nodes always require a parent, and they never have children.
-     * @param context The Expression Context.
-     * @param template The template, that contains the node value to be written.
+     * The built-in template for text nodes: copies a text node of the source document
+     * to the output. Its content is data, so braces in it are never evaluated.
+     * @param source The text node of the source document.
      * @param output The output.
      */
-    private commonLogicTextNode(context: ExprContext, template: XNode, output: XNode) {
-        if (output) {
-            // Check if this whitespace-only text node should be stripped based on
-            // xsl:strip-space and xsl:preserve-space declarations
-            if (this.shouldStripWhitespaceNode(template)) {
-                return;
-            }
-
-            // Apply Text Value Templates for XSLT 3.0+, but not in a CDATA section, which is written
-            // as it is, like in xsl:text: the braces of a script or a style sheet are no expressions.
-            let textValue = template.nodeValue;
-            if (template.nodeType === DOM_TEXT_NODE && this.version && parseFloat(this.version) >= 3.0) {
-                textValue = this.xsltTextValueTemplate(textValue, context);
-            }
-
-            let node = domCreateTextNode(this.outputDocument, textValue);
-            // Set siblingPosition to preserve insertion order during serialization
-            node.siblingPosition = output.childNodes.length;
-            domAppendChild(output, node);
+    private copySourceText(source: XNode, output?: XNode) {
+        if (output && !this.shouldStripWhitespaceNode(source)) {
+            this.appendText(source.nodeValue, output);
         }
+    }
+
+    /**
+     * Writes a text node or a CDATA section of the stylesheet to the output.
+     * `xsl:strip-space` is not considered: it applies only to the source document
+     * (XSLT 1.0 section 3.4).
+     * @param context The Expression Context.
+     * @param template The text node or CDATA section of the stylesheet.
+     * @param output The output.
+     */
+    private writeTemplateText(context: ExprContext, template: XNode, output: XNode) {
+        if (!output) {
+            return;
+        }
+
+        // Text is expanded in version 3.0, but not in a CDATA section:
+        // the braces of a script or a style sheet are no expressions.
+        const expand = template.nodeType === DOM_TEXT_NODE;
+        this.appendText(
+            expand && this.supportsTextValueTemplates()
+                ? this.xsltTextValueTemplate(template.nodeValue, context)
+                : template.nodeValue,
+            output
+        );
+    }
+
+    private appendText(text: string, output: XNode) {
+        const node = domCreateTextNode(this.outputDocument, text);
+        // Set siblingPosition to preserve insertion order during serialization
+        node.siblingPosition = output.childNodes.length;
+        domAppendChild(output, node);
+    }
+
+    private supportsTextValueTemplates(): boolean {
+        return !!this.version && parseFloat(this.version) >= 3.0;
     }
 
     /**
@@ -5191,7 +5205,7 @@ export class Xslt {
             case DOM_TEXT_NODE:
             case DOM_CDATA_SECTION_NODE:
                 if (this.xsltPassText(template)) {
-                    this.commonLogicTextNode(context, template, output);
+                    this.writeTemplateText(context, template, output);
                 }
 
                 break;

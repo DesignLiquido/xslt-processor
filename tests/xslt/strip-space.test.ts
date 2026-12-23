@@ -497,4 +497,9 @@ describe('Whitespace-only text in the output', () => {
         assert.equal(await transform(`<out>x<xsl:value-of select="' '"/>y</out>`, options), '<out>xy</out>');
         assert.equal(await transform(`<out>x<xsl:text> </xsl:text>y</out>`, options), '<out>x y</out>');
     });
+
+    it('does not apply xsl:strip-space to the text of the stylesheet', async () => {
+        const stripAll = '<xsl:strip-space elements="*"/>';
+        assert.equal(await transform('<out> <![CDATA[a]]> </out>', {}, stripAll), '<out> a </out>');
+    });
 });

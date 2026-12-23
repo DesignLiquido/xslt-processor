@@ -469,4 +469,24 @@ describe('XSLT 3.0 Text Value Templates', () => {
             await expect(xsltClass.xsltProcess(xml, xslt)).rejects.toThrow();
         });
     });
+
+    describe('Braces that are not expressions', () => {
+        const transform = (body: string, xml = '<data/>', stylesheetAttributes = ''): Promise<string> =>
+            new Xslt().xsltProcess(
+                xmlParser.xmlParse(xml),
+                xmlParser.xmlParse(
+                    `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ${stylesheetAttributes}>` +
+                    `${body}</xsl:stylesheet>`
+                )
+            );
+        const template = (content: string) => `<xsl:template match="/">${content}</xsl:template>`;
+
+        it('should NOT evaluate braces in the text of the source document', async () => {
+            const xml = '<data>{1 + 1}<item>{{x}} {/data}</item></data>';
+            const expected = '<p>{1 + 1}{{x}} {/data}</p>';
+            expect(await transform(template('<p><xsl:apply-templates/></p>'), xml)).toBe(expected);
+            expect(await transform(template('<p><xsl:apply-templates select="data/node()"/></p>'), xml)).toBe(expected);
+            expect(await transform(template('<p><xsl:apply-templates/></p>'), xml, 'expand-text="yes"')).toBe(expected);
+        });
+    });
 });
