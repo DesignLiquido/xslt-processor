@@ -1,0 +1,44 @@
+/* Shared by index.html, xslt.html and xpath.html. */
+:root {
+    color-scheme: dark;
+    --page: #08090d;
+    --panel: #11131a;
+    --panel-hover: #171a23;
+    --line: #262a36;
+}
+body {
+    font-family: 'Inter', sans-serif;
+    background-color: var(--page);
+    color: #e5e7eb;
+    min-height: 100vh;
+}
+.panel {
+    background-color: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+}
+a.panel {
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+a.panel:hover {
+    background-color: var(--panel-hover);
+    border-color: #3b82f6;
+}
+a:focus-visible,
+button:focus-visible,
+select:focus-visible {
+    outline: 2px solid #60a5fa;
+    outline-offset: 2px;
+}
+.field {
+    background-color: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 0.375rem;
+    color: #f3f4f6;
+}
+.editor-container {
+    height: 380px;
+    border: 1px solid var(--line);
+    border-radius: 0.375rem;
+    overflow: hidden;
+}
