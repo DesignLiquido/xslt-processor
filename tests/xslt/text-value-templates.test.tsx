@@ -481,6 +481,14 @@ describe('XSLT 3.0 Text Value Templates', () => {
             );
         const template = (content: string) => `<xsl:template match="/">${content}</xsl:template>`;
 
+        it('should skip braces in string literals', async () => {
+            expect(await transform(template(`<p>{concat('{', 1 + 1, "}")}</p>`))).toBe('<p>{2}</p>');
+        });
+
+        it('should match the braces of an expression in pairs', async () => {
+            expect(await transform(template(`<p>{map:get(map{'a': '}'}, 'a')}</p>`))).toBe('<p>}</p>');
+        });
+
         it('should NOT evaluate braces in the text of the source document', async () => {
             const xml = '<data>{1 + 1}<item>{{x}} {/data}</item></data>';
             const expected = '<p>{1 + 1}{{x}} {/data}</p>';

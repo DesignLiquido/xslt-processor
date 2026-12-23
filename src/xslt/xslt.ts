@@ -5370,142 +5370,100 @@ export class Xslt {
      * Evaluates an XSL-T attribute value template. Attribute value
      * templates are attributes on XSL-T elements that contain XPath
      * expressions in braces {}. The XSL-T expressions are evaluated in
-     * the current input context. Outside an expression, `{{` and `}}`
-     * stand for literal braces. Inside an expression, a `}` within a
-     * string literal does not end the expression.
+     * the current input context.
      * @see [XSLT] section 7.6.2
-     * @param value TODO
-     * @param context TODO
-     * @returns TODO
+     * @param value The attribute value.
+     * @param context The Expression Context.
+     * @returns The value with its expressions evaluated.
      */
     protected xsltAttributeValue(value: any, context: ExprContext) {
-        if (value.indexOf('{') < 0 && value.indexOf('}') < 0) {
-            return value;
-        }
-
-        let ret = '';
-        let i = 0;
-        while (i < value.length) {
-            const char = value[i];
-            if (char === '{' && value[i + 1] === '{') {
-                ret += '{';
-                i += 2;
-            } else if (char === '}' && value[i + 1] === '}') {
-                ret += '}';
-                i += 2;
-            } else if (char === '{') {
-                // Find the closing brace, skipping braces inside string literals.
-                let end = i + 1;
-                let quote = '';
-                while (end < value.length) {
-                    const c = value[end];
-                    if (quote) {
-                        if (c === quote) {
-                            quote = '';
-                        }
-                    } else if (c === '"' || c === "'") {
-                        quote = c;
-                    } else if (c === '}') {
-                        break;
-                    }
-                    end++;
-                }
-
-                if (end >= value.length) {
-                    // No closing brace: keep the rest as it is.
-                    ret += value.substring(i);
-                    break;
-                }
-
-                ret += this.xPath.xPathEval(value.substring(i + 1, end), context).stringValue();
-                i = end + 1;
-            } else {
-                ret += char;
-                i++;
-            }
-        }
-
-        return ret;
+        return this.expandValueTemplate(
+            value,
+            (expression) => this.xPath.xPathEval(expression, context).stringValue()
+        );
     }
 
     /**
      * Evaluates text value templates in XSLT 3.0. Text value templates
      * allow XPath expressions in braces {} within text nodes.
      * The expressions are evaluated in the current input context.
-     * To include a literal brace, use {{ or }}.
      * @param value The text node value to process
      * @param context The expression context
      * @returns The processed text with expressions evaluated
      */
     protected xsltTextValueTemplate(value: string, context: ExprContext): string {
-        if (!value) {
+        return this.expandValueTemplate(value, (expression) => {
+            try {
+                return this.xPath.xPathEval(expression, context).stringValue();
+            } catch (e) {
+                throw new Error(`Error evaluating text value template expression "${expression}": ${e.message}`);
+            }
+        });
+    }
+
+    /**
+     * Replaces the expressions in braces of a value template. Outside an expression,
+     * `{{` and `}}` stand for literal braces, and an unmatched brace is kept as it is.
+     * @param value The value template.
+     * @param evaluate Evaluates an expression to a string.
+     * @returns The expanded value.
+     */
+    private expandValueTemplate(value: any, evaluate: (expression: string) => string) {
+        if (!value || !/[{}]/.test(value)) {
             return value;
         }
 
         let result = '';
         let i = 0;
-
         while (i < value.length) {
             const char = value[i];
-
-            if (char === '{') {
-                // Check for escaped {{
-                if (i + 1 < value.length && value[i + 1] === '{') {
-                    result += '{';
-                    i += 2;
-                    continue;
-                }
-
-                // Find matching closing brace
-                let depth = 1;
-                let j = i + 1;
-                let expr = '';
-
-                while (j < value.length && depth > 0) {
-                    if (value[j] === '{') {
-                        depth++;
-                    } else if (value[j] === '}') {
-                        depth--;
-                        if (depth === 0) {
-                            break;
-                        }
-                    }
-                    expr += value[j];
-                    j++;
-                }
-
-                if (depth === 0) {
-                    // Evaluate the XPath expression
-                    try {
-                        const val = this.xPath.xPathEval(expr, context).stringValue();
-                        result += val;
-                    } catch (e) {
-                        throw new Error(`Error evaluating text value template expression "${expr}": ${e.message}`);
-                    }
-                    i = j + 1;
-                } else {
-                    // Unmatched opening brace - treat as literal
-                    result += char;
-                    i++;
-                }
-            } else if (char === '}') {
-                // Check for escaped }}
-                if (i + 1 < value.length && value[i + 1] === '}') {
-                    result += '}';
-                    i += 2;
-                    continue;
-                }
-
-                // Unmatched closing brace - treat as literal
+            if ((char === '{' || char === '}') && value[i + 1] === char) {
                 result += char;
-                i++;
-            } else {
-                result += char;
-                i++;
+                i += 2;
+                continue;
             }
+
+            const end = char === '{' ? this.findExpressionEnd(value, i + 1) : -1;
+            if (end < 0) {
+                result += char;
+                i++;
+                continue;
+            }
+
+            result += evaluate(value.substring(i + 1, end));
+            i = end + 1;
         }
 
         return result;
+    }
+
+    /**
+     * Finds the brace that closes an expression of a value template. Braces in string
+     * literals don't count, and those of the expression itself, as in `map{'a': 1}`,
+     * are matched in pairs.
+     * @param value The value template.
+     * @param start The index where the expression starts.
+     * @returns The index of the closing brace, or -1 if there is none.
+     */
+    private findExpressionEnd(value: string, start: number): number {
+        let depth = 1;
+        let quote = '';
+        for (let i = start; i < value.length; i++) {
+            const char = value[i];
+            if (quote) {
+                if (char === quote) {
+                    quote = '';
+                }
+            } else if (char === '"' || char === "'" || char === '`') {
+                quote = char;
+            } else if (char === '{') {
+                depth++;
+            } else if (char === '}' && --depth === 0) {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     /**
