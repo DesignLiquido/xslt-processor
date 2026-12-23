@@ -1,6 +1,6 @@
 {
   "name": "xslt-processor",
-  "version": "6.0.2",
+  "version": "6.1.0",
   "description": "A JavaScript XSLT Processor",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
