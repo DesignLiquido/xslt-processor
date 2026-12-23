@@ -772,7 +772,7 @@ export class Xslt {
         for (let j = 0; j < modifiedContext.contextSize(); ++j) {
             const currentNode = modifiedContext.nodeList[j];
             // Handle text nodes - check for templates matching text() first (per XSLT 1.0 spec)
-            if (currentNode.nodeType === DOM_TEXT_NODE) {
+            if (this.isTextNode(currentNode)) {
                 // Whitespace stripped by xsl:strip-space is already out of the list;
                 // any other whitespace-only text node is processed like other text.
                 // Check if there's a template matching text() nodes
@@ -880,7 +880,7 @@ export class Xslt {
                     // The built-in template for elements recursively applies templates to children
                     if (currentNode.nodeType === DOM_ELEMENT_NODE) {
                         await this.applyBuiltInTemplate(currentNode, expandedTemplates, effectiveMode, paramContext, output);
-                    } else if (currentNode.nodeType === DOM_TEXT_NODE) {
+                    } else if (this.isTextNode(currentNode)) {
                         // Built-in template for text nodes: copy text content
                         this.copySourceText(currentNode, output);
                     }
@@ -911,7 +911,7 @@ export class Xslt {
      * @returns The nodes that are not stripped.
      */
     private removeStrippedWhitespace(nodes: XNode[]): XNode[] {
-        return nodes.filter((n: XNode) => n.nodeType !== DOM_TEXT_NODE || !this.shouldStripWhitespaceNode(n));
+        return nodes.filter((n: XNode) => !this.isTextNode(n) || !this.shouldStripWhitespaceNode(n));
     }
 
     /**
@@ -948,7 +948,7 @@ export class Xslt {
 
         for (let i = 0; i < childNodes.length; ++i) {
             const childNode = childNodes[i];
-            if (childNode.nodeType === DOM_TEXT_NODE) {
+            if (this.isTextNode(childNode)) {
                 // Check for text-matching templates first
                 const textContext = paramContext.clone([childNode], 0);
                 textContext.inApplyTemplates = true;
@@ -1314,6 +1314,9 @@ export class Xslt {
             node.siblingPosition = destination.childNodes.length;
             domAppendChild(destination, node);
         } else if (source.nodeType == DOM_CDATA_SECTION_NODE) {
+            if (this.shouldStripWhitespaceNode(source)) {
+                return null;
+            }
             let node = domCreateCDATASection(this.outputDocument, source.nodeValue);
             node.siblingPosition = destination.childNodes.length;
             domAppendChild(destination, node);
@@ -3387,7 +3390,7 @@ export class Xslt {
             return true;
         }
         if (pattern === 'text()') {
-            return node.nodeType === DOM_TEXT_NODE;
+            return this.isTextNode(node);
         }
         if (pattern === 'comment()') {
             return node.nodeType === DOM_COMMENT_NODE;
@@ -3873,6 +3876,27 @@ export class Xslt {
         }
     }
 
+    private isTextNode(node: XNode): boolean {
+        return node?.nodeType === DOM_TEXT_NODE || node?.nodeType === DOM_CDATA_SECTION_NODE;
+    }
+
+    /**
+     * Determines if a text node has only whitespace. A CDATA section and the text next
+     * to it are one text node (XPath 1.0 section 5.7), so all of it is considered.
+     * @param textNode The text node or CDATA section.
+     * @returns True if there is only whitespace.
+     */
+    private isWhitespaceText(textNode: XNode): boolean {
+        for (const direction of ['previousSibling', 'nextSibling'] as const) {
+            for (let node = textNode; this.isTextNode(node); node = node[direction]) {
+                if (!node.nodeValue.match(/^\s*$/)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /**
      * Determines if a text node from the input document should be stripped.
      * This applies xsl:strip-space and xsl:preserve-space rules to whitespace-only text nodes.
@@ -3881,7 +3905,7 @@ export class Xslt {
      */
     protected shouldStripWhitespaceNode(textNode: XNode): boolean {
         // Only strip whitespace-only text nodes
-        if (!textNode.nodeValue || !textNode.nodeValue.match(/^\s*$/)) {
+        if (!textNode.nodeValue || !this.isWhitespaceText(textNode)) {
             return false;
         }
 
@@ -4425,7 +4449,7 @@ export class Xslt {
             if (child.nodeType === DOM_ATTRIBUTE_NODE) {
                 continue;
             }
-            const isText = child.nodeType === DOM_TEXT_NODE;
+            const isText = this.isTextNode(child);
             const text = xmlValue(child);
             if (isText && previousWasText) {
                 strings[strings.length - 1] += text;
@@ -5365,15 +5389,8 @@ export class Xslt {
      * currently not implemented.
      */
     protected xsltPassText(template: XNode) {
-        // A CDATA section and the text next to it are one text node (XPath 1.0 section 5.7),
-        // which is stripped only when all of it is whitespace.
-        const isText = (node: XNode) => [DOM_TEXT_NODE, DOM_CDATA_SECTION_NODE].includes(node?.nodeType);
-        for (const direction of ['previousSibling', 'nextSibling'] as const) {
-            for (let node = template; isText(node); node = node[direction]) {
-                if (!node.nodeValue.match(/^\s*$/)) {
-                    return true;
-                }
-            }
+        if (!this.isWhitespaceText(template)) {
+            return true;
         }
 
         let element = template.parentNode;

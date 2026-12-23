@@ -99,8 +99,8 @@ export class NodeConverter {
 
         if (!('_getTextContent' in adapted)) {
             adapted._getTextContent = function _getTextContent() {
-                // TEXT, ATTRIBUTE, PROCESSING_INSTRUCTION and COMMENT nodes: their own value.
-                if (this.nodeType === 3 || this.nodeType === 2 || this.nodeType === 7 || this.nodeType === 8) {
+                // TEXT, CDATA_SECTION, ATTRIBUTE, PROCESSING_INSTRUCTION and COMMENT nodes: their own value.
+                if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 2 || this.nodeType === 7 || this.nodeType === 8) {
                     return this.nodeValue || '';
                 }
                 if (!this.childNodes) return '';
@@ -156,7 +156,7 @@ export class NodeConverter {
      * Get text content from an XNode.
      */
     private getTextContent(node: XNode): string {
-        if (node.nodeType === 3 || node.nodeType === 2) { // TEXT_NODE or ATTRIBUTE_NODE
+        if (node.nodeType === 3 || node.nodeType === 4 || node.nodeType === 2) { // TEXT_NODE, CDATA_SECTION_NODE or ATTRIBUTE_NODE
             return node.nodeValue || '';
         }
 
@@ -164,7 +164,7 @@ export class NodeConverter {
 
         let text = '';
         for (const child of node.childNodes) {
-            if (child.nodeType === 3) { // TEXT_NODE
+            if (child.nodeType === 3 || child.nodeType === 4) { // TEXT_NODE or CDATA_SECTION_NODE
                 text += child.nodeValue || '';
             } else if (child.nodeType === 1) { // ELEMENT_NODE
                 text += this.getTextContent(child);
