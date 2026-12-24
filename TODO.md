@@ -84,13 +84,13 @@ These are already written in the [XPath library](https://github.com/DesignLiquid
 
 These are missing:
 
-- [ ] `format-date()`, `format-time()`, `format-dateTime()`
 - [ ] `unparsed-text()`, `unparsed-text-available()`
 - [ ] `type-available()`, `trace()`, `dateTime()`, `codepoint-equal()`, `default-collation()`, `static-base-uri()`, `idref()`
 
 These are incomplete:
 
 - [ ] `matches()` ignores its flags.
+- [ ] `format-date()`, `format-time()` and `format-dateTime()` write ordinals and numbers in words only in English, and ignore their last argument, the place.
 - [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.
 - [ ] `xs:QName` does not see the prefixes declared below the root of the stylesheet, and an unknown prefix is not an error. `QName()` and `resolve-QName()` give strings, such as `{uri}name`, that can't be compared with `xs:QName` values.
 - [ ] `max()` and `min()` compare strings as numbers if all of them are numbers: `max(('9', '10'))` gives `10`, not `9`. Text that is not a number gives `NaN` in `sum()` and `avg()`, instead of an error.

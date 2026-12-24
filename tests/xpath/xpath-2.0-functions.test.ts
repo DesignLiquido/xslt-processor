@@ -60,6 +60,13 @@ describe.each(['2.0', '3.0'])('Date and time functions in XSLT %s', (version) =>
         ["adjust-time-to-timezone(@t, xs:dayTimeDuration('PT5H30M'))", '09:45:05.5+05:30'],
         ['adjust-dateTime-to-timezone(@dt, ())', '2024-05-06T23:15:05.5'],
         ["timezone-from-dateTime(adjust-dateTime-to-timezone(xs:dateTime('2024-05-06T00:00:00Z'))) eq implicit-timezone()", 'true'],
+        // Formatting
+        ["format-dateTime(@dt, '[D01]/[M01]/[Y0001] [H01]:[m01]')", '06/05/2024 23:15'],
+        ["format-date(@d, '[FNn], [D1o] [MNn] [Y]')", 'Monday, 6th May 2024'],
+        ["format-date(xs:date('2024-05-06'), '[D] de [Mn] de [Y]', 'pt', (), ())", '6 de maio de 2024'],
+        ["format-time(@t, '[h]:[m01] [PN]')", '11:15 PM'],
+        ["empty(format-date((), '[Y]'))", 'true'],
+        ["format-date(current-date(), '[Y0001]-[M01]-[D01][Z01:01t]') eq string(current-date())", 'true'],
         // The results have a type
         ['adjust-dateTime-to-timezone(@dt) eq xs:dateTime(@dt)', 'true'],
         ["timezone-from-dateTime(@dt) + xs:dayTimeDuration('PT1H')", '-PT4H'],
@@ -77,6 +84,8 @@ describe.each(['2.0', '3.0'])('Date and time functions in XSLT %s', (version) =>
         ["year-from-date('2024-02-30')"],
         ['year-from-date(//d)'],
         ["adjust-date-to-timezone(@d, xs:dayTimeDuration('P1D'))"],
+        ["format-date(@d, '[H]')"],
+        ["format-date(@d, '[yyyy]')"],
     ])('%s is an error', async (expression) => {
         await expect(evaluate(expression, version)).rejects.toThrow();
     });
