@@ -69,7 +69,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 - [ ] Value comparisons (`eq`, `lt`, etc.) of durations, times and QNames.
 - [ ] Node comparisons `<<` and `>>`.
-- [ ] Constructor functions with an empty argument, such as `xs:integer(missing)`, are an error. They should give the empty sequence.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
 - [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
 - [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.

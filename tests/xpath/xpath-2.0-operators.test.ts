@@ -70,6 +70,12 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         // constructor functions with a node
         ['xs:integer(//i[2]) + 1', '11'],
         ['xs:string(//n)', 'x'],
+        ['xs:integer(//missing)', ''],
+        ['count(xs:string(//missing))', '0'],
+        ['xs:integer(//missing) + 1', ''],
+        ['empty(xs:integer(//missing))', 'true'],
+        ["if (xs:integer(//missing) gt 1) then 'y' else 'n'", 'n'],
+        ['sum((xs:integer(//missing), 2))', '2'],
         ['xs:string(//i[2]/@k)', 'a'],
         ['xs:integer(//i[2]) instance of xs:integer', 'true'],
         // names are not reserved
