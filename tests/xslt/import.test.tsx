@@ -1,4 +1,6 @@
 import assert from 'assert';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 
 import { XmlParser } from "../../src/dom";
 import { Xslt } from "../../src/xslt";
@@ -28,11 +30,19 @@ const items = '<r><i>1</i><i>2</i></r>';
 const root = '<xsl:template match="/"><o><xsl:apply-templates select="//i"/></o></xsl:template>';
 
 describe('xsl:import', () => {
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
     it('Trivial', async () => {
+        // The default `fetchFunction` is used, but with a local file instead of the network.
+        const headXsl = readFileSync(join(__dirname, '../../examples/head.xsl'), 'utf8');
+        const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(headXsl));
+
         const xmlSource = `<html></html>`;
 
         const xsltSource = `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
-            <xsl:import href="https://raw.githubusercontent.com/DesignLiquido/xslt-processor/main/examples/head.xsl"/>
+            <xsl:import href="https://example.com/head.xsl"/>
             <xsl:output method="html" indent="yes"/>
         </xsl:stylesheet>`;
 
@@ -66,6 +76,7 @@ describe('xsl:import', () => {
             '  </body>\n' +
             '</html>';
         assert.equal(resultingXml, expected);
+        expect(fetchMock.mock.calls).toEqual([['https://example.com/head.xsl']]);
     });
 
     it('Not the first child of `<xsl:stylesheet>` or `<xsl:transform>`', async () => {
@@ -75,14 +86,14 @@ describe('xsl:import', () => {
             <xsl:template match="/">
                 Anything
             </xsl:template>
-            <xsl:import href="https://raw.githubusercontent.com/DesignLiquido/xslt-processor/main/examples/head.xsl"/>
+            <xsl:import href="https://example.com/head.xsl"/>
         </xsl:stylesheet>`;
 
         const xsltClass = new Xslt();
         const xmlParser = new XmlParser();
         const xml = xmlParser.xmlParse(xmlSource);
         const xslt = xmlParser.xmlParse(xsltSource);
-        await assert.rejects(async () => await xsltClass.xsltProcess(xml, xslt));
+        await assert.rejects(async () => await xsltClass.xsltProcess(xml, xslt), /<xsl:import> should be the first child node/);
     });
 
     describe('declarations of the other stylesheet', () => {

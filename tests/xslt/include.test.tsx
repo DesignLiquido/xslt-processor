@@ -1,4 +1,6 @@
 import assert from 'assert';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 
 import { XmlParser } from "../../src/dom";
 import { Xslt } from "../../src/xslt";
@@ -28,12 +30,20 @@ const items = '<r><i>1</i><i>2</i></r>';
 const root = '<xsl:template match="/"><o><xsl:apply-templates select="//i"/></o></xsl:template>';
 
 describe('xsl:include', () => {
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
     it('Trivial', async () => {
+        // The default `fetchFunction` is used, but with a local file instead of the network.
+        const headXsl = readFileSync(join(__dirname, '../../examples/head.xsl'), 'utf8');
+        const fetchMock = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(headXsl));
+
         const xmlSource = `<html></html>`;
 
         const xsltSource = `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fo="http://www.w3.org/1999/XSL/Format">
             <xsl:output method="html" indent="yes"/>
-            <xsl:include href="https://raw.githubusercontent.com/DesignLiquido/xslt-processor/main/examples/head.xsl"/>
+            <xsl:include href="https://example.com/head.xsl"/>
         </xsl:stylesheet>`;
 
         const xsltClass = new Xslt();
@@ -66,6 +76,7 @@ describe('xsl:include', () => {
             '  </body>\n' +
             '</html>';
         assert.equal(resultingXml, expected);
+        expect(fetchMock.mock.calls).toEqual([['https://example.com/head.xsl']]);
     });
 
     describe('declarations of the other stylesheet', () => {
