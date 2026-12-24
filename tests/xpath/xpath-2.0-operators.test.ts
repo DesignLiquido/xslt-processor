@@ -54,6 +54,8 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ['5 - -//i[1]', '7'],
         ['+//i[2]', '10'],
         ['-(//i[1] | //missing)', '-2'],
+        // the context item in a predicate
+        ['(1 to 5)[. &gt; 3]', '4 5'],
         // names are not reserved
         ['//except', '5'],
         ['//except except //is', '5'],
@@ -86,6 +88,32 @@ describe('Unary operators with the XPath 3.0 operators', () => {
         ["'a,b' => tokenize(',') ! 'x'", 'x x'],
     ])('%s is "%s"', async (expression, expected) => {
         expect(await evaluate(expression.replace('>', '&gt;'), '3.0')).toBe(`[${expected}]`);
+    });
+});
+
+describe('Simple map operator in XSLT 3.0', () => {
+    it.each([
+        ['(1, 2) ! (. * 2)', '2 4'],
+        ["('a', 'b') ! upper-case(.)", 'A B'],
+        ["('1', '2') ! concat(., count(current()))", '11 21'],
+        ["(1, 2) ! format-number(., '0.0')", '1.0 2.0'],
+        ['(1, 2) ! //i[2]', '10 10'],
+        ['//i ! (. + 1)', '3 11 2'],
+        ["//i[1] ! ('x' ! .)", 'x'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluate(expression, '3.0')).toBe(`[${expected}]`);
+    });
+
+    it('passes the item to key() and to stylesheet functions', async () => {
+        const xmlParser = new XmlParser();
+        const stylesheet =
+            '<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" ' +
+            'exclude-result-prefixes="f"><xsl:key name="k" match="i" use="@k"/>' +
+            '<xsl:function name="f:double"><xsl:param name="n"/><xsl:sequence select="$n * 2"/></xsl:function>' +
+            '<xsl:template match="/">[<xsl:value-of select="(1, 2) ! f:double(.)"/>]' +
+            "[<xsl:value-of select=\"('a', 'b') ! key('k', .)\"/>]</xsl:template></xsl:stylesheet>";
+        const result = await new Xslt().xsltProcess(xmlParser.xmlParse(xml), xmlParser.xmlParse(stylesheet));
+        expect(result).toBe('[2 4][10 2]');
     });
 });
 
