@@ -67,7 +67,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 2.0 operators
 
-- [ ] The types `xs:yearMonthDuration` and `xs:dayTimeDuration`. Unlike `xs:duration`, their values have an order (`lt`, `gt`, etc.).
+- [ ] Arithmetic with dates, times and durations, such as `xs:date(@d) + xs:dayTimeDuration('P1D')`.
 - [ ] Node comparisons `<<` and `>>`.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
 - [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
