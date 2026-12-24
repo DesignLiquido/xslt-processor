@@ -46,6 +46,14 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ['//missing cast as xs:integer?', ''],
         ['//i[1] castable as xs:integer', 'true'],
         ['//n castable as xs:integer', 'false'],
+        // a leading minus or plus applies first
+        ['-1 instance of xs:integer', 'true'],
+        ['-1 cast as xs:string', '-1'],
+        ['-//i[1] cast as xs:string', '-2'],
+        ['-//i[1] * -3', '6'],
+        ['5 - -//i[1]', '7'],
+        ['+//i[2]', '10'],
+        ['-(//i[1] | //missing)', '-2'],
         // names are not reserved
         ['//except', '5'],
         ['//except except //is', '5'],
@@ -70,7 +78,22 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
     });
 });
 
+describe('Unary operators with the XPath 3.0 operators', () => {
+    it.each([
+        ['-5 => abs()', '5'],
+        // (-2) ! 3 would be 3.
+        ['-2 ! 3', '-3'],
+        ["'a,b' => tokenize(',') ! 'x'", 'x x'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluate(expression.replace('>', '&gt;'), '3.0')).toBe(`[${expected}]`);
+    });
+});
+
 describe('XPath 2.0 operators in XSLT 1.0', () => {
+    it('a leading minus applies to the whole union', async () => {
+        expect(await evaluate('-//i[1] | //missing', '1.0')).toBe('[-2]');
+    });
+
     it.each(['7 idiv 2', '//i[1] is //i[1]', '//i except //n', '1 cast as xs:string'])('%s is an error', async (expression) => {
         await expect(evaluate(expression, '1.0')).rejects.toThrow('Unexpected token');
     });

@@ -69,7 +69,8 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 - [ ] Value comparisons (`eq`, `lt`, etc.) of durations, times and QNames.
 - [ ] Node comparisons `<<` and `>>`.
-- [ ] A leading minus applies after `cast as` and `instance of`, not before: `-1 instance of xs:integer` gives `-1`.
+- [ ] Casting a number other than 0 and 1 to `xs:boolean` is an error. It should give `true`.
+- [ ] In a stylesheet, `.` after the simple map operator is the context node when the items are not nodes: `(1, 2) ! (. * 2)` does not give `2 4`.
 - [ ] Casting a string with decimals to `xs:integer`, such as `'1.5'`, drops the decimals. It should be an error.
 - [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
 - [ ] Name tests with any namespace, such as `*:name`.
