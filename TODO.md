@@ -94,7 +94,7 @@ These are incomplete:
 - [ ] `matches()` ignores its flags.
 - [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.
 - [ ] `xs:QName` does not see the prefixes declared below the root of the stylesheet, and an unknown prefix is not an error. `QName()` and `resolve-QName()` give strings, such as `{uri}name`, that can't be compared with `xs:QName` values.
-- [ ] `max()`, `min()` and `distinct-values()` do not work with dates, times and durations, nor `sum()` and `avg()` with durations.
+- [ ] `max()` and `min()` compare strings as numbers if all of them are numbers: `max(('9', '10'))` gives `10`, not `9`. Text that is not a number gives `NaN` in `sum()` and `avg()`, instead of an error.
 - [ ] `element-available()` and `function-available()` return `false` for XSLT 2.0+ instructions and XPath 2.0+ functions that do work.
 
 ## XSLT 3.0

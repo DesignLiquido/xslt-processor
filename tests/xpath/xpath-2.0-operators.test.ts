@@ -197,6 +197,45 @@ describe('Arithmetic with dates, times and durations', () => {
     });
 });
 
+describe('Aggregate functions', () => {
+    describe.each(['2.0', '3.0'])('XSLT %s', (version) => {
+        it.each([
+            ["max((xs:date('2024-05-01'), xs:date('2024-05-03')))", '2024-05-03'],
+            ["min((xs:dateTime('2024-05-01T10:00:00Z'), xs:dateTime('2024-05-01T11:00:00+05:00')))", '2024-05-01T11:00:00+05:00'],
+            ["max((xs:time('10:00:00'), xs:time('09:00:00')))", '10:00:00'],
+            ["sum((xs:dayTimeDuration('PT20H'), xs:dayTimeDuration('PT5H')))", 'P1DT1H'],
+            ["avg((xs:yearMonthDuration('P1Y'), xs:yearMonthDuration('P2Y')))", 'P1Y6M'],
+            ["sum((), xs:dayTimeDuration('PT0S'))", 'PT0S'],
+            ["max((xs:date('2024-05-01'), xs:date('2024-05-03'))) - xs:date('2024-05-01')", 'P2D'],
+            ["distinct-values((xs:date('2024-05-01'), xs:date('2024-05-02'), xs:date('2024-05-01')))", '2024-05-01 2024-05-02'],
+            ["count(distinct-values((xs:date('2024-05-01'), '2024-05-01')))", '2'],
+            ['max(//i)', '10'],
+            ['min(//i)', '1'],
+            ['sum(//i)', '13'],
+            ['avg((1, 2, 6))', '3'],
+            ['sum(5)', '5'],
+            ['sum(())', '0'],
+            ['count(sum((), ()))', '0'],
+            ["max(('b', 'c', 'a'))", 'c'],
+            ["min(('b', 'c', 'a'))", 'a'],
+            ['max((true(), false()))', 'true'],
+            ['avg(//n)', 'NaN'],
+            ['distinct-values((1, 2, 1))', '1 2'],
+        ])('%s is "%s"', async (expression, expected) => {
+            expect(await evaluate(expression, version)).toBe(`[${expected}]`);
+        });
+
+        it.each([
+            ["sum((xs:date('2024-05-01'), xs:date('2024-05-03')))", 'sum() of xs:date'],
+            ["max((xs:date('2024-05-01'), 1))", 'max() of xs:date and number'],
+            ["min(xs:duration('P1D'))", 'min() of xs:duration'],
+            ["sum((xs:dayTimeDuration('PT1H'), 1))", 'sum() of xs:dayTimeDuration and number'],
+        ])('%s is an error', async (expression, message) => {
+            await expect(evaluate(expression, version)).rejects.toThrow(message);
+        });
+    });
+});
+
 describe('Dates and times in a variable', () => {
     it.each(['2.0', '3.0'])('keeps its type in XSLT %s', async (version) => {
         const xmlParser = new XmlParser();
