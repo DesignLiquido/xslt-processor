@@ -10,9 +10,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### `xsl:import` and `xsl:include`
 
-- [ ] `xsl:apply-templates` does not find `match` templates of an imported or included stylesheet. Named templates and `xsl:apply-imports` do find them.
-- [ ] Global variables, functions (`xsl:function`) and attribute sets of an imported or included stylesheet are not visible to the main stylesheet.
-- [ ] When both stylesheets have a `match="/"` template, both run.
+- [ ] `href` is passed to `fetchFunction` as it is written, not resolved against the location of the stylesheet that contains it.
+- [ ] A literal result element as the root of the imported or included document (simplified stylesheet syntax).
+- [ ] `xsl:apply-imports` does nothing when no imported template matches. It should use the built-in template.
 
 ### `xsl:output`
 

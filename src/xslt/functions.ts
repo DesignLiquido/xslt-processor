@@ -264,21 +264,22 @@ function calculateSinglePatternPriority(pattern: string, xPath: XPath): number {
  * This function expands union patterns (like "foo|bar") into separate template
  * entries, each with the priority of its specific alternative.
  *
- * @param stylesheetElement The root element of the stylesheet (xsl:stylesheet or xsl:transform)
+ * @param stylesheet The root element of the stylesheet (xsl:stylesheet or xsl:transform), or its top-level nodes
  * @param mode The mode to filter templates by (null for default mode)
  * @param xPath The XPath instance for parsing patterns
+ * @param templateLevels The import precedence of each template (0 for the ones not found)
  * @returns Array of templates with priority metadata
  */
 export function collectAndExpandTemplates(
-    stylesheetElement: XNode,
+    stylesheet: XNode | XNode[],
     mode: string | null,
     xPath: XPath,
-    templateSourceMap?: Map<XNode, { importDepth: number; href: string; order: number }>
+    templateLevels?: Map<XNode, { importPrecedence: number }>
 ): TemplatePriorityInterface[] {
     const templates: TemplatePriorityInterface[] = [];
     let docOrder = 0;
 
-    for (const child of stylesheetElement.childNodes) {
+    for (const child of Array.isArray(stylesheet) ? stylesheet : stylesheet.childNodes) {
         if (!isTemplate(child)) {
             continue;
         }
@@ -296,18 +297,7 @@ export function collectAndExpandTemplates(
         const priorityAttr = child.getAttributeValue('priority');
         const explicitPriority = priorityAttr ? parseFloat(priorityAttr) : null;
 
-        // Get import precedence from template source map.
-        // XSLT import precedence depends first on import depth (shallower = higher),
-        // and then on import order among stylesheets imported at the same depth
-        // (later imports have higher precedence).
-        const metadata = templateSourceMap?.get(child);
-        let importPrecedence = 0;
-        if (metadata) {
-            const DEPTH_WEIGHT = Number.MAX_SAFE_INTEGER / 2;
-            const depthComponent = -metadata.importDepth * DEPTH_WEIGHT; // Negative so main stylesheet has highest precedence
-            const orderComponent = (metadata as any).order ?? 0;
-            importPrecedence = depthComponent + orderComponent;
-        }
+        const importPrecedence = templateLevels?.get(child)?.importPrecedence ?? 0;
 
         // Per XSLT 1.0 Section 5.3, expand union patterns into separate entries
         // Each alternative gets its own priority calculation

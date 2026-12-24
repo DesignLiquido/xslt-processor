@@ -72,16 +72,31 @@ import {
 import { TemplatePriorityInterface } from './template-mechanics';
 
 /**
- * Metadata about a stylesheet in the import hierarchy.
- * Used to track template precedence for apply-imports.
+ * A stylesheet level (XSLT 2.0 section 3.10.3): a stylesheet module together with
+ * the modules it includes. All its declarations have the same import precedence.
  */
-interface StylesheetMetadata {
-    /** Import depth: 0 = main stylesheet, 1+ = imported stylesheets */
-    importDepth: number;
-    /** Source URI/href of the stylesheet */
-    href: string;
-    /** Order in which stylesheet was encountered (for stable sorting) */
-    order: number;
+interface StylesheetLevel {
+    /** Import precedence: 0 for the main stylesheet, negative for imported ones. */
+    importPrecedence: number;
+    /**
+     * The lowest precedence among the levels imported by this one, directly or not.
+     * Equal to `importPrecedence` if this level doesn't import anything.
+     */
+    lowestImportedPrecedence: number;
+    /** Root elements of the module and of the ones it includes. */
+    roots: XNode[];
+    /** Top-level nodes in document order. Each `xsl:include` is replaced by what it includes. */
+    declarations: XNode[];
+    /** Top-level `xsl:template` elements in document order. */
+    templates: XNode[];
+}
+
+/**
+ * A main stylesheet with everything it imports and includes.
+ */
+interface StylesheetTree {
+    /** Stylesheet levels, from the lowest to the highest import precedence. */
+    levels: StylesheetLevel[];
 }
 
 /**
@@ -91,8 +106,6 @@ interface StylesheetMetadata {
 interface CurrentTemplateContext {
     /** The template XNode being executed */
     template: XNode;
-    /** Import depth of the stylesheet containing this template */
-    stylesheetDepth: number;
     /** Mode of the template (null for default mode) */
     mode: string | null;
     /** Match pattern of the template */
@@ -219,22 +232,15 @@ export class Xslt {
     resultDocuments: Map<string, string>;
 
     /**
-     * Stack of stylesheet metadata for tracking import hierarchy.
-     * Used by apply-imports to find templates from imported stylesheets.
+     * The stylesheet tree each module belongs to, by the root element of the module.
+     * An instruction finds the declarations visible to it from its own document.
      */
-    private styleSheetStack: StylesheetMetadata[] = [];
+    private stylesheetTrees: WeakMap<XNode, StylesheetTree> = new WeakMap();
 
     /**
-     * Map of imported stylesheet HREFs to their parsed XNodes.
-     * Prevents duplicate imports and allows precedence tracking.
+     * The stylesheet level each template was declared in, which gives its import precedence.
      */
-    private importedStylesheets: Map<string, XNode> = new Map();
-
-    /**
-     * Map templates to the stylesheet they came from.
-     * Enables apply-imports to find templates by import precedence.
-     */
-    private templateSourceMap: Map<XNode, StylesheetMetadata> = new Map();
+    private templateLevels: Map<XNode, StylesheetLevel> = new Map();
 
     /**
      * Stack of currently executing templates with their metadata.
@@ -535,7 +541,7 @@ export class Xslt {
                 case 'function':
                     // xsl:function is collected during stylesheet initialization
                     // and not executed during template processing
-                    this.xsltFunction(context, template);
+                    this.xsltFunction(template);
                     break;
                 case 'iterate':
                     await this.xsltIterate(context, template, output);
@@ -547,11 +553,9 @@ export class Xslt {
                     await this.xsltIf(context, template, output);
                     break;
                 case 'import':
-                    await this.xsltImport(context, template, output);
-                    break;
                 case 'include':
-                    await this.xsltInclude(context, template, output);
-                    break;
+                    // Both are resolved in loadStylesheetTree, before any declaration is processed.
+                    throw new Error(`<xsl:${template.localName}> must be a child of <xsl:stylesheet> or <xsl:transform>.`);
                 case 'key':
                     this.xsltKey(context, template);
                     break;
@@ -750,10 +754,9 @@ export class Xslt {
 
         const mode: string | null = xmlGetAttribute(template, 'mode');
         const effectiveMode = mode || null;
-        const top = template.ownerDocument.documentElement;
 
         // Collect all templates with their priority metadata
-        let expandedTemplates: TemplatePriorityInterface[] = collectAndExpandTemplates(top, effectiveMode, this.xPath, this.templateSourceMap);
+        let expandedTemplates: TemplatePriorityInterface[] = this.collectTemplates(template, effectiveMode);
 
         // Also collect templates from accepted components in used packages
         expandedTemplates = expandedTemplates.concat(this.collectAcceptedTemplates(effectiveMode));
@@ -789,13 +792,11 @@ export class Xslt {
 
                 if (textSelection.selectedTemplate) {
                     // Execute the matching template for this text node
-                    const metadata = this.templateSourceMap.get(textSelection.selectedTemplate);
                     const matchPattern = xmlGetAttribute(textSelection.selectedTemplate, 'match');
                     const modeAttr = xmlGetAttribute(textSelection.selectedTemplate, 'mode');
 
                     this.currentTemplateStack.push({
                         template: textSelection.selectedTemplate,
-                        stylesheetDepth: metadata?.importDepth ?? 0,
                         mode: modeAttr || effectiveMode,
                         match: matchPattern
                     });
@@ -847,13 +848,11 @@ export class Xslt {
                 // own matching logic since we've already determined this is the best match.
                 if (selection.selectedTemplate) {
                     // Track the executing template for apply-imports
-                    const metadata = this.templateSourceMap.get(selection.selectedTemplate);
                     const matchPattern = xmlGetAttribute(selection.selectedTemplate, 'match');
                     const modeAttr = xmlGetAttribute(selection.selectedTemplate, 'mode');
 
                     this.currentTemplateStack.push({
                         template: selection.selectedTemplate,
-                        stylesheetDepth: metadata?.importDepth ?? 0,
                         mode: modeAttr || effectiveMode,
                         match: matchPattern
                     });
@@ -990,13 +989,11 @@ export class Xslt {
                     this.warningsCallback
                 );
                 if (childSelection.selectedTemplate) {
-                    const childMetadata = this.templateSourceMap.get(childSelection.selectedTemplate);
                     const childMatchPattern = xmlGetAttribute(childSelection.selectedTemplate, 'match');
                     const childModeAttr = xmlGetAttribute(childSelection.selectedTemplate, 'mode');
 
                     this.currentTemplateStack.push({
                         template: childSelection.selectedTemplate,
-                        stylesheetDepth: childMetadata?.importDepth ?? 0,
                         mode: childModeAttr || mode,
                         match: childMatchPattern
                     });
@@ -1042,61 +1039,21 @@ export class Xslt {
 
         // Get the current executing template's context
         const currentTemplateContext = this.currentTemplateStack[this.currentTemplateStack.length - 1];
-        const {
-            stylesheetDepth: currentDepth,
-            mode: currentMode
-        } = currentTemplateContext;
+        const currentMode = currentTemplateContext.mode;
+        const currentLevel = this.templateLevels.get(currentTemplateContext.template);
+        if (!currentLevel) {
+            return;
+        }
 
         // Get current node
         const currentNode = context.nodeList[context.position];
 
-        // Collect templates from imported stylesheets (higher import depth = lower precedence)
-        // We only want templates with importPrecedence LESS than current template (from imported stylesheets)
-        const top = template.ownerDocument.documentElement;
-        const stylesheetRoots: XNode[] = [];
-
-        if (top) {
-            stylesheetRoots.push(top);
-        }
-
-        this.importedStylesheets.forEach((doc) => {
-            if (!doc) {
-                return;
-            }
-            if (doc.nodeType === DOM_DOCUMENT_NODE) {
-                const rootElement = doc.childNodes.find(
-                    (child: XNode) => child.nodeType === DOM_ELEMENT_NODE
-                );
-                if (rootElement) {
-                    stylesheetRoots.push(rootElement);
-                }
-            } else if (doc.nodeType === DOM_ELEMENT_NODE) {
-                stylesheetRoots.push(doc);
-            }
-        });
-
-        let allTemplates: TemplatePriorityInterface[] = [];
-        let docOrderOffset = 0;
-
-        for (const root of stylesheetRoots) {
-            const templates = collectAndExpandTemplates(
-                root,
-                currentMode,
-                this.xPath,
-                this.templateSourceMap
-            );
-            for (const templateEntry of templates) {
-                templateEntry.documentOrder += docOrderOffset;
-            }
-            docOrderOffset += templates.length;
-            allTemplates = allTemplates.concat(templates);
-        }
-
-        // Filter to only templates from imported stylesheets (depth > currentDepth)
-        const importedTemplates = allTemplates.filter((t) => {
-            const metadata = this.templateSourceMap.get(t.template);
-            return metadata && metadata.importDepth > currentDepth;
-        });
+        // Only the templates imported by the stylesheet level of the current template are
+        // candidates, not every template with a lower import precedence (XSLT 1.0 section 5.6).
+        const importedTemplates = this.collectTemplates(currentTemplateContext.template, currentMode).filter(
+            (t) => t.importPrecedence >= currentLevel.lowestImportedPrecedence &&
+                t.importPrecedence < currentLevel.importPrecedence
+        );
 
         if (importedTemplates.length === 0) {
             return;
@@ -1125,29 +1082,25 @@ export class Xslt {
 
         // Execute the imported template
         // Need to track this as the new current template
-        const metadata = this.templateSourceMap.get(selection.selectedTemplate);
-        if (metadata) {
-            const matchPattern = xmlGetAttribute(selection.selectedTemplate, 'match');
-            const modeAttr = xmlGetAttribute(selection.selectedTemplate, 'mode');
-            this.currentTemplateStack.push({
-                template: selection.selectedTemplate,
-                stylesheetDepth: metadata.importDepth,
-                mode: modeAttr || currentMode,
-                match: matchPattern
-            });
+        const matchPattern = xmlGetAttribute(selection.selectedTemplate, 'match');
+        const modeAttr = xmlGetAttribute(selection.selectedTemplate, 'mode');
+        this.currentTemplateStack.push({
+            template: selection.selectedTemplate,
+            mode: modeAttr || currentMode,
+            match: matchPattern
+        });
 
-            const previousOverrideContext = this.currentOverrideContext;
-            const overrideContext = selection.originalComponent || (selection.selectedTemplate as any).__originalComponent;
-            if (overrideContext) {
-                this.currentOverrideContext = overrideContext;
-            }
+        const previousOverrideContext = this.currentOverrideContext;
+        const overrideContext = selection.originalComponent || (selection.selectedTemplate as any).__originalComponent;
+        if (overrideContext) {
+            this.currentOverrideContext = overrideContext;
+        }
 
-            try {
-                await this.xsltChildNodes(importedContext, selection.selectedTemplate, output);
-            } finally {
-                this.currentTemplateStack.pop();
-                this.currentOverrideContext = previousOverrideContext;
-            }
+        try {
+            await this.xsltChildNodes(importedContext, selection.selectedTemplate, output);
+        } finally {
+            this.currentTemplateStack.pop();
+            this.currentOverrideContext = previousOverrideContext;
         }
     }
 
@@ -1219,21 +1172,20 @@ export class Xslt {
             return;
         }
 
-        // Otherwise, search the current stylesheet and any imported/included stylesheets.
-        // `templateSourceMap` is populated for the main stylesheet and for every
-        // imported/included stylesheet (see `mapTemplatesFromStylesheet`), so named
-        // templates defined via `xsl:import`/`xsl:include` are reachable here too.
-        // Named templates follow import precedence: when the same name is defined in
-        // more than one stylesheet, the definition with the highest import precedence
-        // (lowest import depth) wins.
+        // Otherwise, search the current stylesheet and the ones it imports or includes.
+        // When more than one has a template with this name, the one with the highest
+        // import precedence wins.
+        const isWanted = (candidate: XNode) => domGetAttributeValue(candidate, 'name') === name;
+        const levels = this.getStylesheetTree(template)?.levels ?? [];
         let bestTemplate: XNode | null = null;
-        let bestDepth = Infinity;
-        this.templateSourceMap.forEach((metadata, candidateTemplate) => {
-            if (domGetAttributeValue(candidateTemplate, 'name') === name && metadata.importDepth < bestDepth) {
-                bestTemplate = candidateTemplate;
-                bestDepth = metadata.importDepth;
-            }
-        });
+        for (let i = levels.length - 1; i >= 0 && !bestTemplate; --i) {
+            bestTemplate = levels[i].templates.find(isWanted) ?? null;
+        }
+
+        if (!bestTemplate) {
+            // Templates of the used packages.
+            bestTemplate = Array.from(this.templateLevels.keys()).find(isWanted) ?? null;
+        }
 
         if (bestTemplate) {
             await this.xsltChildNodes(paramContext, bestTemplate, output);
@@ -1241,7 +1193,7 @@ export class Xslt {
         }
 
         // Fallback: search direct children of the current stylesheet document element.
-        // Covers cases where the template wasn't registered in `templateSourceMap`
+        // Covers cases where the template wasn't registered in `templateLevels`
         // (e.g. dynamically constructed documents outside the normal stylesheet flow).
         for (let i = 0; i < top.childNodes.length; ++i) {
             let childNode = top.childNodes[i];
@@ -2197,70 +2149,158 @@ export class Xslt {
      * @param output The output.
      * @param isImport Whether this is an import (true) or include (false).
      */
-    protected async xsltImportOrInclude(context: ExprContext, template: XNode, output: XNode | undefined, isImport: boolean) {
-        const elementName = isImport ? 'xsl:import' : 'xsl:include';
+    /**
+     * Loads everything a stylesheet imports and includes, directly or not, and
+     * arranges the declarations by import precedence (XSLT 1.0 section 2.6).
+     * This has to be done before processing any declaration, since they may refer to
+     * declarations of other modules, in any direction.
+     * @param root The root element of the main stylesheet.
+     * @returns The stylesheet tree.
+     */
+    private async loadStylesheetTree(root: XNode): Promise<StylesheetTree> {
+        const tree: StylesheetTree = { levels: [] };
+        await this.loadStylesheetLevel(root, tree, [], new Map());
 
-        const hrefAttributeFind = template.childNodes.filter(n => n.nodeName === 'href');
-        if (hrefAttributeFind.length <= 0) {
-            throw new Error(`<${elementName}> with no href attribute defined.`);
-        }
+        // Levels are added to the tree after the ones they import, so their
+        // order is the order of import precedence.
+        const mainIndex = tree.levels.length - 1;
+        tree.levels.forEach((level, index) => {
+            level.importPrecedence = index - mainIndex;
+            level.lowestImportedPrecedence -= mainIndex;
+            for (const template of level.templates) {
+                this.templateLevels.set(template, level);
+            }
+            for (const moduleRoot of level.roots) {
+                this.stylesheetTrees.set(moduleRoot, tree);
+            }
+        });
 
-        const hrefAttribute = hrefAttributeFind[0];
-        const href = hrefAttribute.nodeValue;
+        return tree;
+    }
 
-        // Check if we've already imported this stylesheet
-        if (this.importedStylesheets.has(href)) {
-            // Already imported, skip to avoid duplicate processing
-            return;
-        }
+    /**
+     * Loads a stylesheet module, the modules it includes, and the levels they import,
+     * and adds the resulting levels to the tree.
+     * @param root The root element of the module.
+     * @param tree The tree to add the levels to.
+     * @param ancestors The `href` of the modules being loaded, to detect circular references.
+     * @param sources The text of the modules fetched so far, by `href`.
+     */
+    private async loadStylesheetLevel(
+        root: XNode,
+        tree: StylesheetTree,
+        ancestors: string[],
+        sources: Map<string, string>
+    ): Promise<void> {
+        const level: StylesheetLevel = {
+            importPrecedence: 0,
+            lowestImportedPrecedence: tree.levels.length,
+            roots: [],
+            declarations: [],
+            templates: []
+        };
+        const included = new Set<string>();
 
-        const fetchResponse = await this.fetchFunction(href);
-        const includedXslt = this.xmlParser.xmlParse(fetchResponse);
+        const addModule = async (moduleRoot: XNode, moduleAncestors: string[]): Promise<void> => {
+            level.roots.push(moduleRoot);
+            let importsDone = false;
 
-        // Track stylesheet metadata for apply-imports
-        const currentDepth = this.styleSheetStack.length > 0
-            ? this.styleSheetStack[this.styleSheetStack.length - 1].importDepth
-            : 0;
+            for (const child of moduleRoot.childNodes) {
+                if (child.nodeType !== DOM_ELEMENT_NODE) {
+                    level.declarations.push(child);
+                    continue;
+                }
 
-        const metadata: StylesheetMetadata = {
-            importDepth: isImport ? currentDepth + 1 : currentDepth, // Includes are same depth, imports are deeper
-            href,
-            order: this.importedStylesheets.size
+                const isImport = this.isXsltElement(child, 'import');
+                if (isImport && importsDone) {
+                    throw new Error('<xsl:import> should be the first child node of <xsl:stylesheet> or <xsl:transform>.');
+                }
+                importsDone = importsDone || !isImport;
+
+                if (!isImport && !this.isXsltElement(child, 'include')) {
+                    level.declarations.push(child);
+                    if (this.isXsltElement(child, 'template')) {
+                        level.templates.push(child);
+                    }
+                    continue;
+                }
+
+                const elementName = isImport ? 'xsl:import' : 'xsl:include';
+                const href = xmlGetAttribute(child, 'href');
+                if (!href) {
+                    throw new Error(`<${elementName}> with no href attribute defined.`);
+                }
+
+                if (moduleAncestors.includes(href)) {
+                    this.warningsCallback(`XSLT Warning: <${elementName}> ignored: "${href}" imports or includes itself.`);
+                    continue;
+                }
+
+                if (!isImport) {
+                    if (included.has(href)) {
+                        // Including the same module again would only duplicate its declarations.
+                        continue;
+                    }
+                    included.add(href);
+                }
+
+                // A module imported twice is parsed twice: each copy has its own import precedence.
+                const importedRoot = await this.loadStylesheetModule(href, elementName, sources);
+                const importedAncestors = [...moduleAncestors, href];
+                if (isImport) {
+                    await this.loadStylesheetLevel(importedRoot, tree, importedAncestors, sources);
+                } else {
+                    await addModule(importedRoot, importedAncestors);
+                }
+            }
         };
 
-        this.styleSheetStack.push(metadata);
-        this.importedStylesheets.set(href, includedXslt);
+        await addModule(root, ancestors);
+        tree.levels.push(level);
+    }
 
-        // Map all templates in this stylesheet to their metadata
-        const stylesheetRoot = includedXslt.childNodes[0];
-        if (stylesheetRoot) {
-            this.mapTemplatesFromStylesheet(stylesheetRoot, metadata);
+    /**
+     * Fetches and parses a stylesheet module.
+     * @param href The URI, as written in the stylesheet.
+     * @param elementName The name of the instruction, for error messages.
+     * @param sources The text of the modules fetched so far, by `href`.
+     * @returns The root element of the module.
+     */
+    private async loadStylesheetModule(href: string, elementName: string, sources: Map<string, string>): Promise<XNode> {
+        if (!sources.has(href)) {
+            sources.set(href, await this.fetchFunction(href));
         }
 
-        await this.xsltChildNodes(context, stylesheetRoot, output);
+        const root = this.xmlParser.xmlParse(sources.get(href)).documentElement as XNode | null;
+        if (!root || !(this.isXsltElement(root, 'stylesheet') || this.isXsltElement(root, 'transform'))) {
+            throw new Error(`<${elementName}>: "${href}" is not a stylesheet. Its root element must be <xsl:stylesheet> or <xsl:transform>.`);
+        }
 
-        this.styleSheetStack.pop();
+        return root;
     }
 
     /**
-     * Implements `<xsl:import>`. For now the code is nearly identical to `<xsl:include>`, but there's
-     * no precedence evaluation implemented yet.
-     * @param context The Expression Context.
-     * @param template The template.
-     * @param output The output.
+     * Finds the stylesheet tree an instruction belongs to.
+     * @param node A node of a stylesheet.
+     * @returns The tree, if the stylesheet was loaded by `loadStylesheetTree`.
      */
-    protected async xsltImport(context: ExprContext, template: XNode, output?: XNode) {
-        await this.xsltImportOrInclude(context, template, output, true);
+    private getStylesheetTree(node: XNode): StylesheetTree | undefined {
+        return this.stylesheetTrees.get(node.ownerDocument.documentElement);
     }
 
     /**
-     * Implements `xsl:include`.
-     * @param context The Expression Context.
-     * @param template The template.
-     * @param output The output.
+     * Collects the template rules of the stylesheet an instruction belongs to, including
+     * the ones it imports and includes.
+     * @param node A node of the stylesheet.
+     * @param mode The mode, or `null` for the default mode.
+     * @returns The template rules, with their priority metadata.
      */
-    protected async xsltInclude(context: ExprContext, template: XNode, output?: XNode) {
-        await this.xsltImportOrInclude(context, template, output, false);
+    private collectTemplates(node: XNode, mode: string | null): TemplatePriorityInterface[] {
+        const tree = this.getStylesheetTree(node);
+        const templates = tree
+            ? tree.levels.reduce((all: XNode[], level) => all.concat(level.templates), [])
+            : node.ownerDocument.documentElement.childNodes;
+        return collectAndExpandTemplates(templates, mode, this.xPath, this.templateLevels);
     }
 
         /**
@@ -2798,7 +2838,7 @@ export class Xslt {
 
                 // Register overriding function definitions so they are available to XPath
                 if (componentType === 'function') {
-                    this.xsltFunction(context, child);
+                    this.xsltFunction(child);
                 }
 
                 // Do not execute the overriding component during registration.
@@ -4168,72 +4208,62 @@ export class Xslt {
      *               the caller.
      */
     protected async xsltTransformOrStylesheet(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
-        // Map templates from the main stylesheet (depth 0)
-        const mainStylesheetMetadata: StylesheetMetadata = {
-            importDepth: 0,
-            href: '(main stylesheet)',
-            order: 0
-        };
-        this.mapTemplatesFromStylesheet(template, mainStylesheetMetadata);
+        // Load the imported and included stylesheets
+        const tree = await this.loadStylesheetTree(template);
 
-        // Collect attribute sets from stylesheet at the beginning
-        this.collectAttributeSets(template);
-
-        // Collect user-defined functions from stylesheet
-        this.collectUserDefinedFunctions(template, context);
+        // Collect attribute sets and user-defined functions, from the lowest to the
+        // highest import precedence, so that the main stylesheet has the last word.
+        for (const level of tree.levels) {
+            this.collectAttributeSets(level.declarations);
+            this.collectUserDefinedFunctions(level.declarations);
+        }
 
         // Register user-defined functions in context so they're available to XPath
         this.registerUserDefinedFunctionsInContext(context);
 
         // Validate stylesheet attributes
         this.validateStylesheetAttributes(template, context);
+        this.registerModuleNamespaces(tree, context);
 
-        // Validate that xsl:import elements are the first children (before any other elements)
-        let importsDone = false;
-        for (const child of template.childNodes) {
-            if (child.nodeType === DOM_ELEMENT_NODE) {
-                if (this.isXsltElement(child, 'import')) {
-                    if (importsDone) {
-                        throw new Error('<xsl:import> should be the first child node of <xsl:stylesheet> or <xsl:transform>.');
-                    }
-                } else {
-                    importsDone = true;
-                }
-            }
-        }
-
-        // Separate templates from other stylesheet children (output, variable, key, etc.)
-        const nonTemplates: XNode[] = [];
-        const templates: XNode[] = [];
-
-        for (const child of template.childNodes) {
-            if (child.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(child, 'template')) {
-                templates.push(child);
-            } else {
-                nonTemplates.push(child);
-            }
-        }
-
-        // Process non-template children first (declarations like output, key, import, etc.),
-        // then the top-level variables and parameters, which may depend on them.
+        // Process the declarations first (output, key, etc.), then the top-level
+        // variables and parameters, which may depend on them.
         const contextClone = context.clone();
         const globalVariables: XNode[] = [];
-        for (const child of nonTemplates) {
-            if (
-                child.nodeType === DOM_ELEMENT_NODE &&
-                (this.isXsltElement(child, 'variable') || this.isXsltElement(child, 'param'))
-            ) {
-                globalVariables.push(child);
-            } else {
-                await this.xsltProcessContext(contextClone, child, output);
+        const isGlobalVariable = (node: XNode) => node.nodeType === DOM_ELEMENT_NODE &&
+            (this.isXsltElement(node, 'variable') || this.isXsltElement(node, 'param'));
+
+        tree.levels.forEach((level, index) => {
+            // A variable is hidden by one with the same name and a higher import precedence.
+            const hiddenNames = new Set<string>();
+            for (const higherLevel of tree.levels.slice(index + 1)) {
+                for (const variable of higherLevel.declarations.filter(isGlobalVariable)) {
+                    hiddenNames.add(xmlGetAttribute(variable, 'name'));
+                }
+            }
+            globalVariables.push(
+                ...level.declarations.filter(
+                    (node) => isGlobalVariable(node) && !hiddenNames.has(xmlGetAttribute(node, 'name'))
+                )
+            );
+        });
+
+        for (const level of tree.levels) {
+            for (const child of level.declarations) {
+                const isCollected = isGlobalVariable(child) || (
+                    child.nodeType === DOM_ELEMENT_NODE &&
+                    (this.isXsltElement(child, 'template') || this.isXsltElement(child, 'function'))
+                );
+                if (!isCollected) {
+                    await this.xsltProcessContext(contextClone, child, output);
+                }
             }
         }
 
         await this.xsltGlobalVariables(contextClone, globalVariables, output);
 
         // Now select and execute the best matching template using priority rules
-        if (templates.length > 0) {
-            const expandedTemplates = collectAndExpandTemplates(template, null, this.xPath, this.templateSourceMap);
+        if (tree.levels.some((level) => level.templates.length > 0)) {
+            const expandedTemplates = this.collectTemplates(template, null);
 
             // Find all (template, matchedNodes) pairs by testing each template's pattern
             const matchCandidates: { priority: TemplatePriorityInterface; matchedNodes: XNode[] }[] = [];
@@ -4253,26 +4283,19 @@ export class Xslt {
             }
 
             if (matchCandidates.length > 0) {
-                // First, check if "/" pattern matches - it's the document entry point and should be preferred
-                const rootPatternMatch = matchCandidates.find(c => c.priority.matchPattern === '/');
-                let winner: { priority: TemplatePriorityInterface; matchedNodes: XNode[] };
+                // Sort by: importPrecedence DESC, effectivePriority DESC, documentOrder DESC
+                matchCandidates.sort((a, b) => {
+                    if (a.priority.importPrecedence !== b.priority.importPrecedence) {
+                        return b.priority.importPrecedence - a.priority.importPrecedence;
+                    }
+                    if (a.priority.effectivePriority !== b.priority.effectivePriority) {
+                        return b.priority.effectivePriority - a.priority.effectivePriority;
+                    }
+                    return b.priority.documentOrder - a.priority.documentOrder;
+                });
 
-                if (rootPatternMatch) {
-                    // Use the root template as entry point
-                    winner = rootPatternMatch;
-                } else {
-                    // Sort by: importPrecedence DESC, effectivePriority DESC, documentOrder DESC
-                    matchCandidates.sort((a, b) => {
-                        if (a.priority.importPrecedence !== b.priority.importPrecedence) {
-                            return b.priority.importPrecedence - a.priority.importPrecedence;
-                        }
-                        if (a.priority.effectivePriority !== b.priority.effectivePriority) {
-                            return b.priority.effectivePriority - a.priority.effectivePriority;
-                        }
-                        return b.priority.documentOrder - a.priority.documentOrder;
-                    });
-                    winner = matchCandidates[0];
-                }
+                // The "/" pattern is the document entry point and should be preferred
+                const winner = matchCandidates.find(c => c.priority.matchPattern === '/') ?? matchCandidates[0];
 
                 // Detect conflicts
                 const conflicts = matchCandidates.filter(t => t.priority.importPrecedence === winner.priority.importPrecedence &&
@@ -4296,13 +4319,11 @@ export class Xslt {
                 const templateContext = contextClone.clone(winner.matchedNodes, 0);
 
                 // Track this template execution for apply-imports
-                const metadata = this.templateSourceMap.get(winner.priority.template);
                 const matchPattern = xmlGetAttribute(winner.priority.template, 'match');
                 const modeAttr = xmlGetAttribute(winner.priority.template, 'mode');
 
                 this.currentTemplateStack.push({
                     template: winner.priority.template,
-                    stylesheetDepth: metadata?.importDepth ?? 0,
                     mode: modeAttr || null,
                     match: matchPattern
                 });
@@ -4694,7 +4715,7 @@ export class Xslt {
      * @param context The expression context.
      * @param template The xsl:function element.
      */
-    protected xsltFunction(context: ExprContext, template: XNode): void {
+    protected xsltFunction(template: XNode): void {
         const name = xmlGetAttribute(template, 'name');
         const asAttr = xmlGetAttribute(template, 'as'); // Return type (optional)
         const overrideAttr = xmlGetAttribute(template, 'override'); // Override imported functions
@@ -5553,21 +5574,21 @@ export class Xslt {
     }
 
     /**
-     * Recursively map all template nodes in a stylesheet to their metadata.
-     * Used to track which stylesheet each template comes from for apply-imports.
-     * @param stylesheetElement The stylesheet or transform element (or any parent element).
-     * @param metadata The metadata for this stylesheet.
+     * Makes the namespace prefixes declared by the imported and included stylesheets
+     * available to their XPath expressions. When modules use the same prefix for
+     * different namespaces, the one with the highest import precedence wins.
+     * @param tree The stylesheet tree.
+     * @param context The expression context, with the namespaces of the main stylesheet.
      */
-    private mapTemplatesFromStylesheet(stylesheetElement: XNode, metadata: StylesheetMetadata) {
-        for (const child of stylesheetElement.childNodes) {
-            if (child.nodeType === DOM_ELEMENT_NODE) {
-                if (this.isXsltElement(child, 'template')) {
-                    // Map this template to its stylesheet metadata
-                    this.templateSourceMap.set(child, metadata);
-                } else if (this.isXsltElement(child, 'stylesheet') || this.isXsltElement(child, 'transform') || this.isXsltElement(child, 'package')) {
-                    // Recursively process nested stylesheets and packages
-                    this.mapTemplatesFromStylesheet(child, metadata);
-                }
+    private registerModuleNamespaces(tree: StylesheetTree, context: ExprContext) {
+        const attributes = [...tree.levels]
+            .reverse()
+            .reduce((roots: XNode[], level) => roots.concat(level.roots), [])
+            .reduce((all: XNode[], root) => all.concat(root.childNodes), [])
+            .filter((node) => node.nodeType === DOM_ATTRIBUTE_NODE && node.prefix === 'xmlns');
+        for (const attribute of attributes) {
+            if (!(attribute.localName in context.knownNamespaces)) {
+                context.knownNamespaces[attribute.localName] = attribute.nodeValue;
             }
         }
     }
@@ -5575,10 +5596,10 @@ export class Xslt {
     /**
      * Collect all attribute set definitions from the stylesheet.
      * Called at stylesheet initialization time.
-     * @param stylesheetElement The stylesheet or transform element.
+     * @param declarations The top-level nodes of a stylesheet level.
      */
-    private collectAttributeSets(stylesheetElement: XNode) {
-        for (const child of stylesheetElement.childNodes) {
+    private collectAttributeSets(declarations: XNode[]) {
+        for (const child of declarations) {
             if (
                 child.nodeType === DOM_ELEMENT_NODE &&
                 this.isXsltElement(child, 'attribute-set')
@@ -5602,19 +5623,19 @@ export class Xslt {
     }
 
     /**
-     * Collect all user-defined function definitions from the stylesheet.
-     * Called at stylesheet initialization time.
-     * @param stylesheetElement The stylesheet or transform element.
-     * @param context The expression context.
+     * Collect all user-defined function definitions of a stylesheet level.
+     * They replace the ones with the same name in levels collected before.
+     * @param declarations The top-level nodes of the stylesheet level.
      */
-    private collectUserDefinedFunctions(stylesheetElement: XNode, context: ExprContext) {
-        for (const child of stylesheetElement.childNodes) {
-            if (
-                child.nodeType === DOM_ELEMENT_NODE &&
-                this.isXsltElement(child, 'function')
-            ) {
-                this.xsltFunction(context, child);
-            }
+    private collectUserDefinedFunctions(declarations: XNode[]) {
+        const functions = declarations.filter(
+            (node) => node.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(node, 'function')
+        );
+        for (const node of functions) {
+            this.userDefinedFunctions.delete(xmlGetAttribute(node, 'name'));
+        }
+        for (const node of functions) {
+            this.xsltFunction(node);
         }
     }
 
