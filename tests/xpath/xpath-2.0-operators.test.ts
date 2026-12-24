@@ -141,6 +141,62 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
     });
 });
 
+describe('Arithmetic with dates, times and durations', () => {
+    describe.each(['2.0', '3.0'])('XSLT %s', (version) => {
+        it.each([
+            ["xs:date('2024-05-06') + xs:dayTimeDuration('P1D')", '2024-05-07'],
+            ["xs:dayTimeDuration('PT36H') + xs:date('2024-05-06Z')", '2024-05-07Z'],
+            ["xs:date('2024-03-01') - xs:dayTimeDuration('P1D')", '2024-02-29'],
+            ["xs:date('2024-05-06') - xs:dayTimeDuration('PT1S')", '2024-05-05'],
+            ["xs:date('2024-01-31') + xs:yearMonthDuration('P1M')", '2024-02-29'],
+            ["xs:date('2024-02-29') - xs:yearMonthDuration('P1Y')", '2023-02-28'],
+            ["xs:date('2024-01-15') - xs:yearMonthDuration('P1M')", '2023-12-15'],
+            ["xs:dateTime('2024-12-31T23:59:59.5+05:30') + xs:dayTimeDuration('PT0.6S')", '2025-01-01T00:00:00.1+05:30'],
+            ["xs:dateTime('2024-01-31T10:00:00') + xs:yearMonthDuration('P13M')", '2025-02-28T10:00:00'],
+            ["xs:time('23:30:00Z') + xs:dayTimeDuration('PT1H')", '00:30:00Z'],
+            ["xs:time('00:30:00') - xs:dayTimeDuration('P1DT1H')", '23:30:00'],
+            ["xs:date('2024-05-06') - xs:date('2024-05-01')", 'P5D'],
+            ["xs:date('2024-12-01') - xs:date('2024-01-01')", 'P335D'],
+            ["xs:date('2024-05-01') - xs:date('2024-05-06')", '-P5D'],
+            ["xs:date('2024-05-06Z') - xs:date('2024-05-06+05:00')", 'PT5H'],
+            ["xs:dateTime('2024-05-06T10:00:00.3') - xs:dateTime('2024-05-05T09:59:00.1')", 'P1DT1M0.2S'],
+            ["xs:time('10:00:00') - xs:time('11:30:00')", '-PT1H30M'],
+            ["xs:dayTimeDuration('PT45M') + xs:dayTimeDuration('PT30M')", 'PT1H15M'],
+            ["xs:yearMonthDuration('P1Y') - xs:yearMonthDuration('P18M')", '-P6M'],
+            ["xs:dayTimeDuration('PT1H') * 1.5", 'PT1H30M'],
+            ["2 * xs:yearMonthDuration('P7M')", 'P1Y2M'],
+            ["xs:yearMonthDuration('P3M') div 2", 'P2M'],
+            ["xs:dayTimeDuration('P1D') div xs:dayTimeDuration('PT6H')", '4'],
+            ["xs:date('2024-05-06') + 2 * xs:dayTimeDuration('P1D')", '2024-05-08'],
+            ["xs:date('2024-05-06') + xs:dayTimeDuration('P1D') eq xs:date('2024-05-07')", 'true'],
+            ["(xs:date('2024-05-06') - xs:date('2024-05-01')) instance of xs:dayTimeDuration", 'true'],
+            ["(xs:date('2024-05-06') - xs:date('2024-05-01')) div xs:dayTimeDuration('P1D')", '5'],
+            ["xs:date('2024-05-06') + xs:dayTimeDuration(//missing)", ''],
+            ["xs:dayTimeDuration('PT1H') * //i[1]", 'PT2H'],
+        ])('%s is "%s"', async (expression, expected) => {
+            expect(await evaluate(expression, version)).toBe(`[${expected}]`);
+        });
+
+        it.each([
+            ["xs:date('2024-05-06') + 1", 'xs:date and number'],
+            ["xs:date('2024-05-06') + xs:date('2024-05-06')", 'xs:date and xs:date'],
+            ["xs:date('2024-05-06') - xs:dateTime('2024-05-06T10:00:00')", 'xs:date and xs:dateTime'],
+            ["xs:dayTimeDuration('P1D') - xs:date('2024-05-06')", 'xs:dayTimeDuration and xs:date'],
+            ["xs:time('10:00:00') + xs:yearMonthDuration('P1M')", 'xs:time and xs:yearMonthDuration'],
+            ["xs:date('2024-05-06') + xs:duration('P1D')", 'xs:date and xs:duration'],
+            ["xs:dayTimeDuration('P1D') + xs:yearMonthDuration('P1M')", 'xs:dayTimeDuration and xs:yearMonthDuration'],
+            ["xs:dayTimeDuration('P1D') idiv 2", 'xs:dayTimeDuration and number'],
+            ["xs:gYear('2024') + 1", 'xs:gYear and number'],
+            ["xs:dayTimeDuration('P1D') div 0", 'FODT0002'],
+            ["xs:dayTimeDuration('P1D') * number('x')", 'FOCA0005'],
+            ["xs:dayTimeDuration('P1D') div xs:dayTimeDuration('PT0S')", 'Division by zero'],
+            ["-xs:dayTimeDuration('P1D')", 'expected a number'],
+        ])('%s is an error', async (expression, message) => {
+            await expect(evaluate(expression, version)).rejects.toThrow(message);
+        });
+    });
+});
+
 describe('Dates and times in a variable', () => {
     it.each(['2.0', '3.0'])('keeps its type in XSLT %s', async (version) => {
         const xmlParser = new XmlParser();
