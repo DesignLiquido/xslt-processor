@@ -69,8 +69,8 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 - [ ] Value comparisons (`eq`, `lt`, etc.) of durations, times and QNames.
 - [ ] Node comparisons `<<` and `>>`.
+- [ ] Constructor functions, such as `xs:integer(price)`, fail when the argument is a node. `price cast as xs:integer` works.
 - [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
-- [ ] Casting a string with decimals to `xs:integer`, such as `'1.5'`, drops the decimals. It should be an error.
 - [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
 - [ ] Name tests with any namespace, such as `*:name`.
 
