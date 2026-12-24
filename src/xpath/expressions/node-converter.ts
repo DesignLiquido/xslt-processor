@@ -9,6 +9,7 @@ import { BooleanValue } from "../values/boolean-value";
 import { MapValue } from "../values/map-value";
 import { ArrayValue } from "../values/array-value";
 import { FunctionValue } from "../values/function-value";
+import { DateValue } from "../values/date-value";
 import { NodeValue } from "../values";
 import { JsonToXmlConverter } from "../lib/src/expressions/json-to-xml-converter";
 import { sortInDocumentOrder } from "../lib/src/expressions/document-order";
@@ -209,6 +210,8 @@ export class NodeConverter {
                     } else if (nodeValue.type === 'map') {
                         variables[name] = nodeValue.value;
                     } else if (nodeValue.type === 'array') {
+                        variables[name] = nodeValue.value;
+                    } else if (nodeValue.type === 'date') {
                         variables[name] = nodeValue.value;
                     } else if (nodeValue.type === 'function') {
                         variables[name] = nodeValue.value;
@@ -739,6 +742,9 @@ export class NodeConverter {
         }
 
         if (typeof result === 'object') {
+            if ((result as any) instanceof Date) {
+                return new DateValue(result as any);
+            }
             if ((result as any).__isMap) {
                 return new MapValue(result);
             }

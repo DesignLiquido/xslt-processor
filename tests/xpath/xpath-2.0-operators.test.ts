@@ -78,6 +78,11 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ['sum((xs:integer(//missing), 2))', '2'],
         ['xs:string(//i[2]/@k)', 'a'],
         ['xs:integer(//i[2]) instance of xs:integer', 'true'],
+        // xs:date
+        ["xs:date('2024-05-06')", '2024-05-06'],
+        ["concat('2024-05-06+05:30' cast as xs:date, '!')", '2024-05-06+05:30!'],
+        ["'42' castable as xs:date", 'false'],
+        ["xs:date('2024-05-06') instance of xs:date", 'true'],
         // names are not reserved
         ['//except', '5'],
         ['//except except //is', '5'],
@@ -104,6 +109,23 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ['1 cast as xs:nothing', 'Unknown atomic type: xs:nothing'],
     ])('%s is an error', async (expression, message) => {
         await expect(evaluate(expression, version)).rejects.toThrow(message);
+    });
+});
+
+describe('xs:date in a variable', () => {
+    it.each(['2.0', '3.0'])('keeps its type in XSLT %s', async (version) => {
+        const xmlParser = new XmlParser();
+        const stylesheet =
+            `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ` +
+            'xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs"><xsl:template match="r">' +
+            '<xsl:variable name="d" select="xs:date(@d)"/>[<xsl:value-of select="$d"/>]' +
+            "[<xsl:value-of select=\"$d lt xs:date('2024-05-07')\"/>][<xsl:value-of select=\"$d = @d\"/>]" +
+            '</xsl:template></xsl:stylesheet>';
+        const result = await new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r d="2024-05-06"/>'),
+            xmlParser.xmlParse(stylesheet)
+        );
+        expect(result).toBe('[2024-05-06][true][true]');
     });
 });
 

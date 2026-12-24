@@ -94,7 +94,8 @@ These are incomplete:
 
 - [ ] `matches()` ignores its flags.
 - [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.
-- [ ] `xs:date` values are written as JavaScript dates, not as `2026-12-23`. West of UTC, they also show the previous day. Casting accepts strings that are not dates, such as `'42'`.
+- [ ] `xs:dateTime` values are written as JavaScript dates, not as `2026-12-23T10:00:00`, and lose their time zone. Casting accepts strings that are not dates, such as `'42'`.
+- [ ] `max()`, `min()` and `distinct-values()` do not work with `xs:date` values, and subtracting them gives milliseconds, not a duration.
 - [ ] `element-available()` and `function-available()` return `false` for XSLT 2.0+ instructions and XPath 2.0+ functions that do work.
 
 ## XSLT 3.0

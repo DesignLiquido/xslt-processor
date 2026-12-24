@@ -40,6 +40,12 @@ describe('Value comparisons (eq, ne, lt, le, gt, ge)', () => {
             ['//lt', '5'],
             ["xs:date('2026-01-01') lt xs:date('2026-01-02')", 'true'],
             ["xs:date('2026-01-01') eq xs:date('2026-01-01')", 'true'],
+            ["xs:date('2026-01-01Z') gt xs:date('2026-01-01+05:00')", 'true'],
+            ["xs:date('2026-01-01') = xs:date('2026-01-01')", 'true'],
+            ["xs:date('2026-01-01') != xs:date('2026-01-01')", 'false'],
+            ["xs:date('2026-01-01') = (xs:date('2025-01-01'), xs:date('2026-01-01'))", 'true'],
+            ["xs:date('2026-01-01') &lt; '2026-01-02'", 'true'],
+            ["xs:date('2026-01-01') = //missing", 'false'],
             ['every $x in //i satisfies $x gt 0', 'true'],
             ['some $x in //i satisfies $x eq 10', 'true'],
         ])('%s is %s', async (expression, expected) => {
