@@ -3752,7 +3752,7 @@ export class Xslt {
             if (childNode.nodeType == DOM_ELEMENT_NODE && this.isXsltElement(childNode, 'sort')) {
                 // Without `select`, the sort key is the string-value of the node (XSLT 1.0 §10).
                 const select = xmlGetAttribute(childNode, 'select') || '.';
-                const expression = this.xPath.xPathParse(select);
+                const expression = this.xPath.xPathParseWithFallback(select, undefined, context.xsltVersion);
                 const type = xmlGetAttribute(childNode, 'data-type') || 'text';
                 const order = xmlGetAttribute(childNode, 'order') || 'ascending';
                 sort.push({
@@ -5553,7 +5553,7 @@ export class Xslt {
      * @returns {XNode[]} A list of the found nodes.
      */
     protected xsltMatch(match: string, context: ExprContext, axis?: string): XNode[] {
-        const expression = this.xPath.xPathParse(match, axis);
+        const expression = this.xPath.xPathParseWithFallback(match, axis);
         return this.matchResolver.expressionMatch(expression, context);
     }
 

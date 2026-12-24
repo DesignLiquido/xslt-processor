@@ -67,9 +67,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 2.0 operators
 
-- [ ] Value comparisons: `eq`, `ne`, `lt`, `le`, `gt`, `ge`.
+- [ ] Value comparisons (`eq`, `lt`, etc.) of durations, times and QNames.
 - [ ] `idiv`, `is`, `intersect`, `except` and `cast as`.
-- [ ] `some ... satisfies` gives a wrong result when it goes through nodes.
+- [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
 - [ ] Name tests with any namespace, such as `*:name`.
 
 ### XPath 2.0 functions

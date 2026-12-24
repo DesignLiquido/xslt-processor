@@ -23,6 +23,7 @@ export class XPath {
     private parsers: Map<string, any> = new Map();
     private nodeConverter: NodeConverter;
     private parseCache: Map<string, Expression> = new Map();
+    private fallbackParseCache: Map<string, Expression> = new Map();
 
     constructor() {
         this.nodeConverter = new NodeConverter();
@@ -67,6 +68,30 @@ export class XPath {
         this.parseCache.set(cacheKey, wrappedExpr);
 
         return wrappedExpr;
+    }
+
+    /**
+     * Parse an XPath expression as XPath 1.0, or as a later version if it isn't valid 1.0.
+     * Used for match patterns and sort keys, where names reserved by later versions,
+     * such as `map`, are accepted as element names.
+     * @param expression The XPath expression string.
+     * @param axis Optional axis override for relative paths.
+     * @param version The version to use if the expression isn't valid XPath 1.0.
+     */
+    xPathParseWithFallback(expression: string, axis?: string, version: XPathVersion = '3.1'): Expression {
+        const cacheKey = `${expression}:${axis || ''}:${version}`;
+        if (this.fallbackParseCache.has(cacheKey)) {
+            return this.fallbackParseCache.get(cacheKey)!;
+        }
+
+        let parsed: Expression;
+        try {
+            parsed = this.xPathParse(expression, axis);
+        } catch {
+            parsed = this.xPathParse(expression, axis, version);
+        }
+        this.fallbackParseCache.set(cacheKey, parsed);
+        return parsed;
     }
 
     /**

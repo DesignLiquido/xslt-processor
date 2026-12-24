@@ -175,7 +175,7 @@ export function calculateDefaultPriority(
 ): number {
     try {
         // Parse without axis override to preserve original axis for priority calculation
-        const expr = xPath.xPathParse(pattern);
+        const expr = xPath.xPathParseWithFallback(pattern);
         return calculateDefaultPriorityFromExpression(expr, xPath);
     } catch (e) {
         // If parsing fails, return default priority 0
@@ -241,7 +241,7 @@ function isTemplate(node: XNode): boolean {
  */
 function calculateSinglePatternPriority(pattern: string, xPath: XPath): number {
     try {
-        const expr = xPath.xPathParse(pattern);
+        const expr = xPath.xPathParseWithFallback(pattern);
         // Use the same logic as calculateDefaultPriorityFromExpression but
         // this should not encounter unions since we've already split them
         if (expr instanceof LocationExpr) {
