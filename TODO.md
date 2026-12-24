@@ -68,7 +68,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### XPath 2.0 operators
 
 - [ ] Value comparisons (`eq`, `lt`, etc.) of durations, times and QNames.
-- [ ] `idiv`, `is`, `intersect`, `except` and `cast as`.
+- [ ] Node comparisons `<<` and `>>`.
+- [ ] A leading minus applies after `cast as` and `instance of`, not before: `-1 instance of xs:integer` gives `-1`.
+- [ ] Casting a string with decimals to `xs:integer`, such as `'1.5'`, drops the decimals. It should be an error.
 - [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
 - [ ] Name tests with any namespace, such as `*:name`.
 

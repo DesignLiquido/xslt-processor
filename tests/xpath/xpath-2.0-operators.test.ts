@@ -1,0 +1,81 @@
+import { Xslt } from '../../src/xslt';
+import { XmlParser } from '../../src/dom';
+
+const xml = '<r><i k="b">2</i><i k="a">10</i><i>1</i><except>5</except><is>6</is><n>x</n></r>';
+
+async function evaluate(expression: string, version = '2.0') {
+    const xmlParser = new XmlParser();
+    const stylesheet =
+        `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ` +
+        'xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs">' +
+        `<xsl:template match="/">[<xsl:value-of select="${expression}"/>]</xsl:template></xsl:stylesheet>`;
+    return await new Xslt().xsltProcess(xmlParser.xmlParse(xml), xmlParser.xmlParse(stylesheet));
+}
+
+describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
+    it.each([
+        // idiv
+        ['7 idiv 2', '3'],
+        ['-7 idiv 2', '-3'],
+        ['1 + 7 idiv 2', '4'],
+        ['//i[2] idiv 3', '3'],
+        ['//missing idiv 3', ''],
+        // is
+        ['//i[1] is //i[1]', 'true'],
+        ['//i[1] is //i[2]', 'false'],
+        ["//i[@k = 'a'] is /r/i[2]", 'true'],
+        ['//i[1]/@k is //i[1]/@k', 'true'],
+        ['//missing is //i[1]', ''],
+        ["if (//missing is //i[1]) then 'y' else 'n'", 'n'],
+        // intersect, except and union
+        ['//i intersect //i[@k]', '2 10'],
+        ['//i except //i[@k]', '1'],
+        ['count(//i except //i)', '0'],
+        ['count(//i intersect //n)', '0'],
+        ['(//i[3], //i[1]) except //n', '2 1'],
+        ['count(//i/@* except //i[1]/@k)', '1'],
+        ['count(//n | //i except //i[1])', '3'],
+        ['count(//n union //i intersect //i[1])', '2'],
+        ['//i[1] union //n', '2 x'],
+        // cast as
+        ["'5' cast as xs:integer + 1", '6'],
+        ["'5' cast as xs:integer * 2", '10'],
+        ['//i[2] cast as xs:integer', '10'],
+        ["'true' cast as xs:boolean", 'true'],
+        ['5 cast as xs:string', '5'],
+        ['//missing cast as xs:integer?', ''],
+        ['//i[1] castable as xs:integer', 'true'],
+        ['//n castable as xs:integer', 'false'],
+        // names are not reserved
+        ['//except', '5'],
+        ['//except except //is', '5'],
+        ['//is is //is', 'true'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluate(expression, version)).toBe(`[${expected}]`);
+    });
+
+    it.each([
+        ['1 idiv 0', 'Division by zero'],
+        ["'x' idiv 2", 'Cannot calculate NaN idiv 2'],
+        ['//i is //i[1]', 'a single node'],
+        ['1 is 2', 'requires node operands'],
+        ['(1, 2) except 1', 'requires sequences of nodes'],
+        ['(1, 2) intersect 1', 'requires sequences of nodes'],
+        ['//n cast as xs:integer', 'Cannot cast "x" to xs:integer'],
+        ['//i cast as xs:integer', 'expected a single item, got 3 items'],
+        ['//missing cast as xs:integer', 'expected a single item, got an empty sequence'],
+        ['1 cast as xs:nothing', 'Unknown atomic type: xs:nothing'],
+    ])('%s is an error', async (expression, message) => {
+        await expect(evaluate(expression, version)).rejects.toThrow(message);
+    });
+});
+
+describe('XPath 2.0 operators in XSLT 1.0', () => {
+    it.each(['7 idiv 2', '//i[1] is //i[1]', '//i except //n', '1 cast as xs:string'])('%s is an error', async (expression) => {
+        await expect(evaluate(expression, '1.0')).rejects.toThrow('Unexpected token');
+    });
+
+    it('their names are element names', async () => {
+        expect(await evaluate('//except + //is', '1.0')).toBe('[11]');
+    });
+});
