@@ -83,6 +83,11 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ["concat('2024-05-06+05:30' cast as xs:date, '!')", '2024-05-06+05:30!'],
         ["'42' castable as xs:date", 'false'],
         ["xs:date('2024-05-06') instance of xs:date", 'true'],
+        // xs:dateTime
+        ["xs:dateTime('2024-05-06T10:00:00+05:30')", '2024-05-06T10:00:00+05:30'],
+        ["xs:date(xs:dateTime('2024-05-06T23:30:00-05:00'))", '2024-05-06-05:00'],
+        ["'2024-05-06' castable as xs:dateTime", 'false'],
+        ["xs:dateTime('2024-05-06T10:00:00') instance of xs:date", 'false'],
         // names are not reserved
         ['//except', '5'],
         ['//except except //is', '5'],
