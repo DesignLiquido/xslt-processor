@@ -69,7 +69,8 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 - [ ] Value comparisons (`eq`, `lt`, etc.) of durations, times and QNames.
 - [ ] Node comparisons `<<` and `>>`.
-- [ ] Constructor functions, such as `xs:integer(price)`, fail when the argument is a node. `price cast as xs:integer` works.
+- [ ] Constructor functions with an empty argument, such as `xs:integer(missing)`, are an error. They should give the empty sequence.
+- [ ] References to constructor functions, such as `xs:integer#1`, are not found.
 - [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
 - [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
 - [ ] Name tests with any namespace, such as `*:name`.
@@ -94,7 +95,7 @@ These are incomplete:
 
 - [ ] `matches()` ignores its flags.
 - [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.
-- [ ] `xs:date` values are written as JavaScript dates, not as `2026-12-23`.
+- [ ] `xs:date` values are written as JavaScript dates, not as `2026-12-23`. West of UTC, they also show the previous day. Casting accepts strings that are not dates, such as `'42'`.
 - [ ] `element-available()` and `function-available()` return `false` for XSLT 2.0+ instructions and XPath 2.0+ functions that do work.
 
 ## XSLT 3.0

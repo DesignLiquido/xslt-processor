@@ -67,6 +67,11 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ['-(//i[1] | //missing)', '-2'],
         // the context item in a predicate
         ['(1 to 5)[. &gt; 3]', '4 5'],
+        // constructor functions with a node
+        ['xs:integer(//i[2]) + 1', '11'],
+        ['xs:string(//n)', 'x'],
+        ['xs:string(//i[2]/@k)', 'a'],
+        ['xs:integer(//i[2]) instance of xs:integer', 'true'],
         // names are not reserved
         ['//except', '5'],
         ['//except except //is', '5'],
@@ -84,6 +89,8 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ['(1, 2) intersect 1', 'requires sequences of nodes'],
         ["'1.5' cast as xs:integer", 'Cannot cast "1.5" to xs:integer'],
         ["xs:integer('1.5')", 'Cannot cast'],
+        ['xs:integer(//n)', 'Cannot cast "x" to xs:integer'],
+        ['xs:integer(//i)', 'sequence of 3 items'],
         ["'2' cast as xs:boolean", 'Cannot cast "2" to xs:boolean'],
         ['//n cast as xs:integer', 'Cannot cast "x" to xs:integer'],
         ['//i cast as xs:integer', 'expected a single item, got 3 items'],
@@ -97,6 +104,7 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
 describe('Unary operators with the XPath 3.0 operators', () => {
     it.each([
         ['-5 => abs()', '5'],
+        ['//i[2] => xs:integer()', '10'],
         // (-2) ! 3 would be 3.
         ['-2 ! 3', '-3'],
         ["'a,b' => tokenize(',') ! 'x'", 'x x'],
