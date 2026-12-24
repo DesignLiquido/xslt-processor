@@ -10,6 +10,7 @@ import { MapValue } from "../values/map-value";
 import { ArrayValue } from "../values/array-value";
 import { FunctionValue } from "../values/function-value";
 import { DateValue } from "../values/date-value";
+import { isXPathTime } from "../lib/src/types";
 import { NodeValue } from "../values";
 import { JsonToXmlConverter } from "../lib/src/expressions/json-to-xml-converter";
 import { sortInDocumentOrder } from "../lib/src/expressions/document-order";
@@ -742,7 +743,7 @@ export class NodeConverter {
         }
 
         if (typeof result === 'object') {
-            if ((result as any) instanceof Date) {
+            if ((result as any) instanceof Date || isXPathTime(result)) {
                 return new DateValue(result as any);
             }
             if ((result as any).__isMap) {

@@ -67,7 +67,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 2.0 operators
 
-- [ ] Value comparisons (`eq`, `lt`, etc.) of durations, times and QNames.
+- [ ] Value comparisons (`eq`, `lt`, etc.) of durations and QNames.
 - [ ] Node comparisons `<<` and `>>`.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
 - [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
@@ -94,7 +94,7 @@ These are incomplete:
 
 - [ ] `matches()` ignores its flags.
 - [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.
-- [ ] `xs:time` values are written as `[object Object]`, and `xs:dateTime` values can't be cast to `xs:time`.
+- [ ] `xs:duration`, `xs:QName`, `xs:gYear`, `xs:gYearMonth`, `xs:gMonth`, `xs:gMonthDay` and `xs:gDay` values are written as `[object Object]`.
 - [ ] `max()`, `min()` and `distinct-values()` do not work with `xs:date` and `xs:dateTime` values, and subtracting them gives milliseconds, not a duration.
 - [ ] `element-available()` and `function-available()` return `false` for XSLT 2.0+ instructions and XPath 2.0+ functions that do work.
 

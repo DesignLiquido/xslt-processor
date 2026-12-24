@@ -1,12 +1,13 @@
 import { XNode } from "../../dom";
+import type { XPathTime } from "../lib/src/types";
 import { NodeValue } from "./node-value";
 
-/** The value of an `xs:date` or `xs:dateTime`. */
+/** The value of an `xs:date`, `xs:dateTime` or `xs:time`. */
 export class DateValue implements NodeValue {
-    value: Date;
+    value: Date | XPathTime;
     type: string;
 
-    constructor(value: Date) {
+    constructor(value: Date | XPathTime) {
         this.value = value;
         this.type = 'date';
     }

@@ -88,6 +88,12 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ["xs:date(xs:dateTime('2024-05-06T23:30:00-05:00'))", '2024-05-06-05:00'],
         ["'2024-05-06' castable as xs:dateTime", 'false'],
         ["xs:dateTime('2024-05-06T10:00:00') instance of xs:date", 'false'],
+        // xs:time
+        ["xs:time('10:00:00+05:30')", '10:00:00+05:30'],
+        ["(xs:time('10:00:00'), xs:time('11:00:00'))", '10:00:00 11:00:00'],
+        ["xs:time(xs:dateTime('2024-05-06T23:30:00-05:00'))", '23:30:00-05:00'],
+        ["'25:00:00' castable as xs:time", 'false'],
+        ["xs:time('10:00:00') instance of xs:time", 'true'],
         // names are not reserved
         ['//except', '5'],
         ['//except except //is', '5'],
@@ -108,6 +114,8 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ['xs:integer(//n)', 'Cannot cast "x" to xs:integer'],
         ['xs:integer(//i)', 'sequence of 3 items'],
         ["'2' cast as xs:boolean", 'Cannot cast "2" to xs:boolean'],
+        ["xs:time('10:00:00') = xs:date('2024-05-06')", 'a date and a time'],
+        ["xs:time('10:00:00') eq xs:date('2024-05-06')", 'time and date'],
         ['//n cast as xs:integer', 'Cannot cast "x" to xs:integer'],
         ['//i cast as xs:integer', 'expected a single item, got 3 items'],
         ['//missing cast as xs:integer', 'expected a single item, got an empty sequence'],
@@ -117,7 +125,7 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
     });
 });
 
-describe('xs:date in a variable', () => {
+describe('Dates and times in a variable', () => {
     it.each(['2.0', '3.0'])('keeps its type in XSLT %s', async (version) => {
         const xmlParser = new XmlParser();
         const stylesheet =
@@ -131,6 +139,20 @@ describe('xs:date in a variable', () => {
             xmlParser.xmlParse(stylesheet)
         );
         expect(result).toBe('[2024-05-06][true][true]');
+    });
+
+    it('works for xs:time as well', async () => {
+        const xmlParser = new XmlParser();
+        const stylesheet =
+            '<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ' +
+            'xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs"><xsl:template match="r">' +
+            '<xsl:variable name="t" select="xs:time(@t)"/>[<xsl:value-of select="$t"/>]' +
+            "[<xsl:value-of select=\"$t lt xs:time('10:00:01')\"/>]</xsl:template></xsl:stylesheet>";
+        const result = await new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r t="10:00:00"/>'),
+            xmlParser.xmlParse(stylesheet)
+        );
+        expect(result).toBe('[10:00:00][true]');
     });
 });
 
