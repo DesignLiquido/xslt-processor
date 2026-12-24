@@ -79,7 +79,6 @@ These are already written in the [XPath library](https://github.com/DesignLiquid
 
 - [ ] `codepoints-to-string()`, `string-to-codepoints()`, `compare()`, `normalize-unicode()`
 - [ ] `index-of()`, `deep-equal()`
-- [ ] `current-date()`, `current-time()`, `current-dateTime()`, `implicit-timezone()`, and the functions that extract parts of dates, times and durations or adjust their time zone
 - [ ] `doc()`, `doc-available()`, `collection()`
 - [ ] `error()`
 

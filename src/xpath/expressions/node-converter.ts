@@ -69,6 +69,7 @@ export class NodeConverter {
             functions: this.createCustomFunctions(exprContext),
             namespaces: exprContext.knownNamespaces,
             xsltVersion: exprContext.xsltVersion,
+            currentDateTime: exprContext.currentDateTime,
             extensions: Object.keys(extensions).length > 0 ? extensions : undefined
         });
     }

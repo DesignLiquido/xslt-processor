@@ -81,6 +81,12 @@ export class ExprContext {
     unparsedEntities?: { [name: string]: string };
 
     /**
+     * The time that current-dateTime() and similar functions return. It is the same
+     * during the whole transformation (XPath 2.0 functions, section 16).
+     */
+    currentDateTime: Date;
+
+    /**
      * Warning callback for non-fatal XPath/XSLT warnings.
      */
     warningsCallback?: (...args: any[]) => void;
@@ -168,6 +174,7 @@ export class ExprContext {
         this.knownNamespaces = opt_knownNamespaces || {};
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
         this.documentLoader = opt_parent?.documentLoader;
+        this.currentDateTime = opt_parent?.currentDateTime ?? new Date();
 
         this.parent = opt_parent || null;
         this.caseInsensitive = opt_caseInsensitive || false;
