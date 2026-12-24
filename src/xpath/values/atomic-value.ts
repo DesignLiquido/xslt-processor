@@ -1,15 +1,15 @@
 import { XNode } from "../../dom";
-import type { XPathTime } from "../lib/src/types";
+import type { XPathAtomicObject, XPathTime } from "../lib/src/types";
 import { NodeValue } from "./node-value";
 
-/** The value of an `xs:date`, `xs:dateTime` or `xs:time`. */
-export class DateValue implements NodeValue {
-    value: Date | XPathTime;
+/** The value of an atomic type that is an object: a date, time, duration, `xs:QName`, etc. */
+export class AtomicValue implements NodeValue {
+    value: Date | XPathTime | XPathAtomicObject;
     type: string;
 
-    constructor(value: Date | XPathTime) {
+    constructor(value: Date | XPathTime | XPathAtomicObject) {
         this.value = value;
-        this.type = 'date';
+        this.type = 'atomic';
     }
 
     stringValue(): string {

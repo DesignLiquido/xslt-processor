@@ -94,6 +94,13 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ["xs:time(xs:dateTime('2024-05-06T23:30:00-05:00'))", '23:30:00-05:00'],
         ["'25:00:00' castable as xs:time", 'false'],
         ["xs:time('10:00:00') instance of xs:time", 'true'],
+        // xs:duration, xs:QName and the gregorian types
+        ["xs:duration('PT36H')", 'P1DT12H'],
+        ["(xs:gYear('2024'), xs:gMonth('--05'))", '2024 --05'],
+        ["'xs:a' cast as xs:QName", 'xs:a'],
+        ["namespace-uri-from-QName('xs:a' cast as xs:QName)", 'http://www.w3.org/2001/XMLSchema'],
+        ["xs:gYearMonth(xs:date('2024-05-06'))", '2024-05'],
+        ["xs:date('2024-05-06') instance of xs:gYear", 'false'],
         // names are not reserved
         ['//except', '5'],
         ['//except except //is', '5'],
@@ -116,6 +123,9 @@ describe.each(['2.0', '3.0'])('XPath 2.0 operators in XSLT %s', (version) => {
         ["'2' cast as xs:boolean", 'Cannot cast "2" to xs:boolean'],
         ["xs:time('10:00:00') = xs:date('2024-05-06')", 'a date and a time'],
         ["xs:time('10:00:00') eq xs:date('2024-05-06')", 'time and date'],
+        ["xs:gYear('2024') lt xs:gYear('2025')", 'values with an order'],
+        ["xs:duration('P1D') &lt; xs:duration('P2D')", 'values with an order'],
+        ["xs:duration('P1Y') = xs:gYear('2024')", 'expected xs:duration, got xs:gYear'],
         ['//n cast as xs:integer', 'Cannot cast "x" to xs:integer'],
         ['//i cast as xs:integer', 'expected a single item, got 3 items'],
         ['//missing cast as xs:integer', 'expected a single item, got an empty sequence'],
@@ -139,6 +149,21 @@ describe('Dates and times in a variable', () => {
             xmlParser.xmlParse(stylesheet)
         );
         expect(result).toBe('[2024-05-06][true][true]');
+    });
+
+    it('works for xs:duration and xs:gYear as well', async () => {
+        const xmlParser = new XmlParser();
+        const stylesheet =
+            '<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ' +
+            'xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs"><xsl:template match="r">' +
+            '<xsl:variable name="d" select="xs:duration(@d)"/><xsl:variable name="y" select="xs:gYear(@y)"/>' +
+            "[<xsl:value-of select=\"$d\"/>][<xsl:value-of select=\"$y eq xs:gYear('2024')\"/>]" +
+            '</xsl:template></xsl:stylesheet>';
+        const result = await new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r d="PT90M" y="2024"/>'),
+            xmlParser.xmlParse(stylesheet)
+        );
+        expect(result).toBe('[PT1H30M][true]');
     });
 
     it('works for xs:time as well', async () => {

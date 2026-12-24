@@ -7,7 +7,8 @@ async function transform(content: string, version = '2.0') {
     const xmlParser = new XmlParser();
     const stylesheet =
         `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ` +
-        `xmlns:xs="http://www.w3.org/2001/XMLSchema" exclude-result-prefixes="xs">${content}</xsl:stylesheet>`;
+        'xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:schema="http://www.w3.org/2001/XMLSchema" ' +
+        `exclude-result-prefixes="xs schema">${content}</xsl:stylesheet>`;
     return await new Xslt().xsltProcess(xmlParser.xmlParse(xml), xmlParser.xmlParse(stylesheet));
 }
 
@@ -48,6 +49,13 @@ describe('Value comparisons (eq, ne, lt, le, gt, ge)', () => {
             ["xs:time('10:00:00Z') eq xs:time('15:30:00+05:30')", 'true'],
             ["xs:time('10:00:00') = xs:time('10:00:00')", 'true'],
             ["xs:time('10:00:00') != '10:00:00'", 'false'],
+            ["xs:duration('PT1H') eq xs:duration('PT60M')", 'true'],
+            ["xs:duration('P1Y') ne xs:duration('P12M')", 'false'],
+            ["xs:duration('PT1H') = 'PT60M'", 'true'],
+            ["xs:gYear('2024Z') eq xs:gYear('2024+00:00')", 'true'],
+            ["xs:gMonthDay('--05-06') != xs:gMonthDay('--05-07')", 'true'],
+            ["xs:QName('xs:a') eq xs:QName('schema:a')", 'true'],
+            ["xs:QName('xs:a') = xs:QName('a')", 'false'],
             ["xs:date('2026-01-01') = xs:date('2026-01-01')", 'true'],
             ["xs:date('2026-01-01') != xs:date('2026-01-01')", 'false'],
             ["xs:date('2026-01-01') = (xs:date('2025-01-01'), xs:date('2026-01-01'))", 'true'],

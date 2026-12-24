@@ -6,7 +6,7 @@ import { StringValue } from './values/string-value';
 import { MapValue } from './values/map-value';
 import { ArrayValue } from './values/array-value';
 import { FunctionValue } from './values/function-value';
-import { DateValue } from './values/date-value';
+import { AtomicValue } from './values/atomic-value';
 import { TOK_NUMBER } from './tokens';
 import { XNode } from '../dom';
 import { XsltDecimalFormatSettings } from '../xslt/types';
@@ -239,7 +239,7 @@ export class ExprContext {
             value instanceof MapValue ||
             value instanceof ArrayValue ||
             value instanceof FunctionValue ||
-            value instanceof DateValue
+            value instanceof AtomicValue
         ) {
             this.variables[name] = value;
             return;
