@@ -14,36 +14,24 @@ describe('xsl:apply-imports', () => {
     });
 
     /**
+     * Runs a stylesheet that imports the ones in `files`, by `href`.
+     */
+    async function transform(main: string, files: Record<string, string>, xml = '<r><i>1</i></r>') {
+        const stylesheet = (content: string) =>
+            `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</xsl:stylesheet>`;
+        const processor = new Xslt({ fetchFunction: async (uri) => stylesheet(files[uri]) });
+        return await processor.xsltProcess(xmlParser.xmlParse(xml), xmlParser.xmlParse(stylesheet(main)));
+    }
+
+    const override = (name: string) => `<xsl:template match="i"><${name}><xsl:apply-imports/></${name}></xsl:template>`;
+
+    /**
      * Test 1: Basic import override with apply-imports
      * Tests that a template can call the imported template it overrides
      */
     it('should call imported template when apply-imports is used', async () => {
-        // This test requires external files which we'll simulate inline
-        // In reality, xsl:import would fetch from a URL
-        const baseStylesheet = `
-            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
-                <xsl:template match="item">
-                    <base><xsl:value-of select="."/></base>
-                </xsl:template>
-            </xsl:stylesheet>
-        `;
-
-        const mainStylesheet = `
-            <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
-                <xsl:import href="base.xsl"/>
-                <xsl:template match="item">
-                    <override>
-                        <xsl:apply-imports/>
-                    </override>
-                </xsl:template>
-            </xsl:stylesheet>
-        `;
-
-        const xmlDoc = '<root><item>test</item></root>';
-
-        // Note: This test would require actual file system or URL mocking
-        // For now, we're documenting the expected behavior
-        // The result should be: <override><base>test</base></override>
+        const files = { 'a.xsl': '<xsl:template match="i"><a><xsl:value-of select="."/></a></xsl:template>' };
+        expect(await transform('<xsl:import href="a.xsl"/>' + override('m'), files)).toBe('<m><a>1</a></m>');
     });
 
     /**
@@ -100,40 +88,45 @@ describe('xsl:apply-imports', () => {
         expect(result).toContain('<result>');
     });
 
-    /**
-     * Test 4: Apply-imports respects mode
-     * Imported templates should match mode of current template
-     */
     it('should respect mode when selecting imported template', async () => {
-        // This would require mode testing with imports
-        // Documented for future implementation with actual file support
+        const files = {
+            'a.xsl': '<xsl:template match="i" mode="x">X</xsl:template><xsl:template match="i">N</xsl:template>'
+        };
+        const main = '<xsl:import href="a.xsl"/>' +
+            '<xsl:template match="/"><xsl:apply-templates select="//i" mode="x"/></xsl:template>' +
+            '<xsl:template match="i" mode="x"><m><xsl:apply-imports/></m></xsl:template>';
+        expect(await transform(main, files)).toBe('<m>X</m>');
     });
 
-    /**
-     * Test 5: Parameters passed through apply-imports
-     * xsl:with-param should work with apply-imports
-     */
     it('should pass parameters through with-param', async () => {
-        // This would test xsl:with-param working with apply-imports
-        // Documented for future implementation
+        const files = {
+            'a.xsl': '<xsl:template match="i"><xsl:param name="p"/><xsl:value-of select="$p"/></xsl:template>'
+        };
+        const main = '<xsl:import href="a.xsl"/><xsl:template match="i"><m><xsl:apply-imports>' +
+            '<xsl:with-param name="p" select="5"/></xsl:apply-imports></m></xsl:template>';
+        expect(await transform(main, files)).toBe('<m>5</m>');
     });
 
-    /**
-     * Test 6: Multiple levels of imports
-     * A imports B, B imports C - apply-imports should follow precedence
-     */
     it('should handle nested imports correctly', async () => {
-        // This would test multiple levels of import precedence
-        // Documented for future implementation
+        const files = {
+            'a.xsl': '<xsl:import href="b.xsl"/>' + override('a'),
+            'b.xsl': '<xsl:template match="i">B</xsl:template>'
+        };
+        expect(await transform('<xsl:import href="a.xsl"/>' + override('m'), files)).toBe('<m><a>B</a></m>');
     });
 
-    /**
-     * Test 7: Import precedence with identical match patterns
-     * Main stylesheet template should have highest precedence
-     */
-    it('should respect import precedence for conflict resolution', async () => {
-        // Main stylesheet templates override imported ones
-        // apply-imports allows calling the overridden template
-        // Documented for future implementation
+    it('should only consider the stylesheets imported by the one of the current template', async () => {
+        // "a" has a lower import precedence than "b", but "b" doesn't import it.
+        const files = {
+            'a.xsl': '<xsl:template match="i">A</xsl:template>',
+            'b.xsl': override('b')
+        };
+        const main = '<xsl:import href="a.xsl"/><xsl:import href="b.xsl"/>' + override('m');
+        expect(await transform(main, files)).toMatch(/^<m><b(\/>|><\/b>)<\/m>$/);
+    });
+
+    it('should call the imported template from an included one', async () => {
+        const files = { 'a.xsl': '<xsl:template match="i">A</xsl:template>', 'b.xsl': override('b') };
+        expect(await transform('<xsl:import href="a.xsl"/><xsl:include href="b.xsl"/>', files)).toBe('<b>A</b>');
     });
 });

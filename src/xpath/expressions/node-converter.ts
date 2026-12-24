@@ -9,6 +9,8 @@ import { BooleanValue } from "../values/boolean-value";
 import { MapValue } from "../values/map-value";
 import { ArrayValue } from "../values/array-value";
 import { FunctionValue } from "../values/function-value";
+import { AtomicValue } from "../values/atomic-value";
+import { isAtomicObject, isXPathTime } from "../lib/src/types";
 import { NodeValue } from "../values";
 import { JsonToXmlConverter } from "../lib/src/expressions/json-to-xml-converter";
 import { sortInDocumentOrder } from "../lib/src/expressions/document-order";
@@ -67,6 +69,7 @@ export class NodeConverter {
             functions: this.createCustomFunctions(exprContext),
             namespaces: exprContext.knownNamespaces,
             xsltVersion: exprContext.xsltVersion,
+            currentDateTime: exprContext.currentDateTime,
             extensions: Object.keys(extensions).length > 0 ? extensions : undefined
         });
     }
@@ -209,6 +212,8 @@ export class NodeConverter {
                     } else if (nodeValue.type === 'map') {
                         variables[name] = nodeValue.value;
                     } else if (nodeValue.type === 'array') {
+                        variables[name] = nodeValue.value;
+                    } else if (nodeValue.type === 'atomic') {
                         variables[name] = nodeValue.value;
                     } else if (nodeValue.type === 'function') {
                         variables[name] = nodeValue.value;
@@ -739,6 +744,9 @@ export class NodeConverter {
         }
 
         if (typeof result === 'object') {
+            if ((result as any) instanceof Date || isXPathTime(result) || isAtomicObject(result)) {
+                return new AtomicValue(result as any);
+            }
             if ((result as any).__isMap) {
                 return new MapValue(result);
             }

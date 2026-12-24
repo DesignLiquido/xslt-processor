@@ -6,6 +6,7 @@ import { StringValue } from './values/string-value';
 import { MapValue } from './values/map-value';
 import { ArrayValue } from './values/array-value';
 import { FunctionValue } from './values/function-value';
+import { AtomicValue } from './values/atomic-value';
 import { TOK_NUMBER } from './tokens';
 import { XNode } from '../dom';
 import { XsltDecimalFormatSettings } from '../xslt/types';
@@ -78,6 +79,12 @@ export class ExprContext {
      * Maps entity names to their URIs (from DTD declarations).
      */
     unparsedEntities?: { [name: string]: string };
+
+    /**
+     * The time that current-dateTime() and similar functions return. It is the same
+     * during the whole transformation (XPath 2.0 functions, section 16).
+     */
+    currentDateTime: Date;
 
     /**
      * Warning callback for non-fatal XPath/XSLT warnings.
@@ -167,6 +174,7 @@ export class ExprContext {
         this.knownNamespaces = opt_knownNamespaces || {};
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
         this.documentLoader = opt_parent?.documentLoader;
+        this.currentDateTime = opt_parent?.currentDateTime ?? new Date();
 
         this.parent = opt_parent || null;
         this.caseInsensitive = opt_caseInsensitive || false;
@@ -237,7 +245,8 @@ export class ExprContext {
             value instanceof NodeSetValue ||
             value instanceof MapValue ||
             value instanceof ArrayValue ||
-            value instanceof FunctionValue
+            value instanceof FunctionValue ||
+            value instanceof AtomicValue
         ) {
             this.variables[name] = value;
             return;
