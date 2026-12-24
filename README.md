@@ -167,7 +167,7 @@ const xslt = new Xslt({ parameters: [
 // In XSLT: <xsl:value-of select="$lookup/lookup/entry[@key='a']"/>
 ```
 
-- `fetchFunction` (`(uri: string) => Promise<string>`, optional): a custom function for loading external resources referenced by `<xsl:import>` and `<xsl:include>`. Receives the URI and must return the fetched content as a string. Defaults to the global `fetch` API. This is useful for:
+- `fetchFunction` (`(uri: string) => Promise<string>`, optional): a custom function for loading external resources referenced by `<xsl:import>` and `<xsl:include>`. Receives the URI and must return the fetched content as a string. Defaults to the global `fetch` API, and rejects responses with an HTTP error status. This is useful for:
     - Denying external loading entirely;
     - Loading from the local filesystem or other non-HTTP sources;
     - Transforming or remapping URIs before fetching.
@@ -196,6 +196,9 @@ const xslt = new Xslt({
   fetchFunction: async (uri) => {
     const remapped = uri.replace('https://example.com/', '/local/stylesheets/');
     const response = await fetch(remapped);
+    if (!response.ok) {
+      throw new Error(`Could not load ${remapped}: HTTP status ${response.status}`);
+    }
     return response.text();
   }
 });

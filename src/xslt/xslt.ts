@@ -344,6 +344,12 @@ export class Xslt {
             }
 
             const response = await globalFetch(uri);
+            if (!response.ok) {
+                // HTTP/2 responses have no status text.
+                const status = `${response.status} ${response.statusText}`.trim();
+                throw new Error(`Could not load "${uri}": the server answered with HTTP status ${status}.`);
+            }
+
             return response.text();
         });
         this.documentLoader = options.documentLoader;
