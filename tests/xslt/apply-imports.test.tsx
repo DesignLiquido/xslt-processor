@@ -55,16 +55,16 @@ describe('xsl:apply-imports', () => {
         const styleDoc = xmlParser.xmlParse(styleSheet);
         const doc = xmlParser.xmlParse(xmlDoc);
 
-        // When there's no imported template, apply-imports should silently do nothing
+        // When there's no imported template, the built-in one is used. It finds no text here.
         const result = await xslt.xsltProcess(doc, styleDoc);
         expect(result).toMatch(/<root(\s|\/)?>/);
     });
 
     /**
      * Test 3: Apply-imports with no imported templates
-     * Should silently do nothing (per XSLT spec)
+     * Should use the built-in template (XSLT 1.0 section 2.7), which finds no text here
      */
-    it('should silently do nothing when no imported templates exist', async () => {
+    it('should use the built-in template of the document when no imported templates exist', async () => {
         const styleSheet = `
             <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
                 <xsl:template match="/">
@@ -122,11 +122,27 @@ describe('xsl:apply-imports', () => {
             'b.xsl': override('b')
         };
         const main = '<xsl:import href="a.xsl"/><xsl:import href="b.xsl"/>' + override('m');
-        expect(await transform(main, files)).toMatch(/^<m><b(\/>|><\/b>)<\/m>$/);
+        // The text comes from the built-in template.
+        expect(await transform(main, files)).toBe('<m><b>1</b></m>');
     });
 
     it('should call the imported template from an included one', async () => {
         const files = { 'a.xsl': '<xsl:template match="i">A</xsl:template>', 'b.xsl': override('b') };
         expect(await transform('<xsl:import href="a.xsl"/><xsl:include href="b.xsl"/>', files)).toBe('<b>A</b>');
+    });
+
+    describe('without a matching imported template', () => {
+        it('should apply templates to the children of an element, in the current mode', async () => {
+            const main = '<xsl:template match="/"><xsl:apply-templates select="//i" mode="q"/></xsl:template>' +
+                '<xsl:template match="i" mode="q"><m><xsl:apply-imports/></m></xsl:template>' +
+                '<xsl:template match="b">N</xsl:template><xsl:template match="b" mode="q">Q</xsl:template>';
+            expect(await transform(main, {}, '<r><i>1<b/></i></r>')).toBe('<m>1Q</m>');
+        });
+
+        it('should copy the value of text nodes and attributes', async () => {
+            const main = '<xsl:template match="i"><xsl:apply-templates select="@k | text()"/></xsl:template>' +
+                '<xsl:template match="@k | text()">[<xsl:apply-imports/>]</xsl:template>';
+            expect(await transform(main, {}, '<r><i k="K">1</i></r>')).toBe('[K][1]');
+        });
     });
 });

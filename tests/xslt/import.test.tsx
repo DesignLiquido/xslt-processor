@@ -262,4 +262,62 @@ describe('xsl:import', () => {
             expect(result).toBe('<o>AA</o>');
         }
     });
+
+    describe('resolves href against the stylesheet that contains it', () => {
+        it('with relative paths', async () => {
+            const files = {
+                'sub/a.xsl': '<xsl:import href="../c.xsl"/><xsl:import href="./d/b.xsl"/>',
+                'c.xsl': '<xsl:template match="i">C</xsl:template>',
+                'sub/d/b.xsl': root
+            };
+            const fetched: string[] = [];
+            expect(await transform('<xsl:import href="sub/a.xsl"/>', files, items, fetched)).toBe('<o>CC</o>');
+            expect(fetched).toEqual(['sub/a.xsl', 'c.xsl', 'sub/d/b.xsl']);
+        });
+
+        it('with absolute URIs', async () => {
+            const files = {
+                'https://example.com/x/a.xsl?v=1': '<xsl:import href="../b.xsl"/>',
+                'https://example.com/b.xsl': root
+            };
+            expect(await transform('<xsl:import href="https://example.com/x/a.xsl?v=1"/>', files, items)).toBe('<o>12</o>');
+        });
+
+        it('with the stylesheetUri option, for the main stylesheet', async () => {
+            const fetched: string[] = [];
+            const xmlParser = new XmlParser();
+            const xslt = new Xslt({
+                stylesheetUri: 'styles/main.xsl',
+                fetchFunction: async (uri) => {
+                    fetched.push(uri);
+                    return '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"/>';
+                }
+            });
+            await xslt.xsltProcess(
+                xmlParser.xmlParse(items),
+                xmlParser.xmlParse(
+                    '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+                    '<xsl:import href="a.xsl"/><xsl:import href="/b.xsl"/></xsl:stylesheet>'
+                )
+            );
+            expect(fetched).toEqual(['styles/a.xsl', '/b.xsl']);
+        });
+    });
+
+    it('accepts a simplified stylesheet, which is a literal result element', async () => {
+        const xmlParser = new XmlParser();
+        const xslt = new Xslt({
+            fetchFunction: async () =>
+                '<p xsl:version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" n="{count(//i)}">' +
+                '<xsl:apply-templates select="//i"/></p>'
+        });
+        const result = await xslt.xsltProcess(
+            xmlParser.xmlParse(items),
+            xmlParser.xmlParse(
+                '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+                '<xsl:import href="a.xsl"/><xsl:template match="i">[<xsl:value-of select="."/>]</xsl:template></xsl:stylesheet>'
+            )
+        );
+        expect(result).toBe('<p n="2">[1][2]</p>');
+    });
 });

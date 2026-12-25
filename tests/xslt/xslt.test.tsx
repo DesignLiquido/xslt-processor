@@ -312,7 +312,7 @@ describe('xslt', () => {
             const parsedXml = xmlParser.xmlParse(xml);
             const parsedXslt = xmlParser.xmlParse(xslt);
             const html = await xsltClass.xsltProcess(parsedXml, parsedXslt);
-            assert.equal(html, '<html><head><script type="text/javascript">\n                                    \n                                        if (1 < 2) {}\n                                    \n                                </script></head><body><h1>My first transformation in js</h1><p>01/06/2024</p></body></html>');
+            assert.equal(html, '<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><script type="text/javascript">\n                                    \n                                        if (1 < 2) {}\n                                    \n                                </script></head><body><h1>My first transformation in js</h1><p>01/06/2024</p></body></html>');
         });
     });
 

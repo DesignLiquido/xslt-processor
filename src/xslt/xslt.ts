@@ -22,6 +22,7 @@ import {
     xmlTransformedText,
     xmlToJson,
     detectAdaptiveOutputFormat,
+    XmlOutputOptions,
     xmlValue,
     xmlValueLegacyBehavior
 } from '../dom';
@@ -71,6 +72,7 @@ import {
     AccumulatorRegistry
 } from './xslt-accumulator';
 import { TemplatePriorityInterface } from './template-mechanics';
+import { resolveUri } from './uri';
 
 /**
  * A stylesheet level (XSLT 2.0 section 3.10.3): a stylesheet module together with
@@ -172,10 +174,11 @@ export class Xslt {
 
     outputDocument: XDocument;
     outputMethod: 'xml' | 'html' | 'text' | 'name' | 'xhtml' | 'json' | 'adaptive';
-    outputOmitXmlDeclaration: string;
     outputVersion: string;
     outputIndent: boolean;
     itemSeparator: string;
+    /** The attributes of `xsl:output` that are only used to serialize the result. */
+    private outputProperties: Partial<XmlOutputOptions> = {};
     version: string;
     firstTemplateRan: boolean;
 
@@ -302,14 +305,11 @@ export class Xslt {
             escape: options.escape !== false,
             selfClosingTags: options.selfClosingTags !== false,
             outputMethod: options.outputMethod,
+            stylesheetUri: options.stylesheetUri,
             parameters: options.parameters || [],
             stripWhitespaceOutput: options.stripWhitespaceOutput === true
         };
-        this.outputMethod = options.outputMethod || 'xml';
-        this.outputOmitXmlDeclaration = 'no';
-        this.outputVersion = '';
-        this.outputIndent = false;
-        this.itemSeparator = '';
+        this.resetOutputProperties();
         this.stripSpacePatterns = [];
         this.preserveSpacePatterns = [];
         this.namespaceAliases = new Map();
@@ -385,7 +385,8 @@ export class Xslt {
             outputVersion: this.outputVersion,
             itemSeparator: this.itemSeparator,
             indent: this.outputIndent,
-            stripWhitespaceOutput: this.options.stripWhitespaceOutput
+            stripWhitespaceOutput: this.options.stripWhitespaceOutput,
+            ...this.outputProperties
         });
 
         return transformedOutputXml;
@@ -405,6 +406,8 @@ export class Xslt {
     async xsltProcessToDocument(xmlDoc: XDocument, stylesheet: XDocument): Promise<XDocument> {
         const outputDocument = new XDocument();
         this.outputDocument = outputDocument;
+        // The previous transformation of this instance may have used other values.
+        this.resetOutputProperties();
         const expressionContext = new ExprContext([xmlDoc]);
         expressionContext.warningsCallback = this.warningsCallback;
         expressionContext.stylesheetRoot = stylesheet;
@@ -585,11 +588,7 @@ export class Xslt {
                     // it means the element was used outside of xsl:choose.
                     throw new Error(`<xsl:otherwise> must be a child of <xsl:choose>.`);
                 case 'output':
-                    this.outputMethod = xmlGetAttribute(template, 'method') as 'xml' | 'html' | 'text' | 'name';
-                    this.outputOmitXmlDeclaration = xmlGetAttribute(template, 'omit-xml-declaration');
-                    this.outputVersion = xmlGetAttribute(template, 'version') || '';
-                    this.outputIndent = xmlGetAttribute(template, 'indent') === 'yes';
-                    this.itemSeparator = xmlGetAttribute(template, 'item-separator') || '';
+                    this.xsltOutput(template);
                     break;
                     case 'package':
                         await this.xsltPackage(context, template, output);
@@ -961,6 +960,11 @@ export class Xslt {
                     if (overrideContext) {
                         this.currentOverrideContext = overrideContext;
                     }
+                    this.currentTemplateStack.push({
+                        template: textSelection.selectedTemplate,
+                        mode: xmlGetAttribute(textSelection.selectedTemplate, 'mode') || mode,
+                        match: xmlGetAttribute(textSelection.selectedTemplate, 'match')
+                    });
                     try {
                         await this.xsltChildNodes(
                             this.createTemplateContext(paramContext, childNodes, i),
@@ -968,6 +972,7 @@ export class Xslt {
                             output
                         );
                     } finally {
+                        this.currentTemplateStack.pop();
                         this.currentOverrideContext = previousOverrideContext;
                     }
                 } else {
@@ -1055,10 +1060,6 @@ export class Xslt {
                 t.importPrecedence < currentLevel.importPrecedence
         );
 
-        if (importedTemplates.length === 0) {
-            return;
-        }
-
         // Create a context for the current node to use with template selection
         const nodeContext = context.clone([currentNode], 0);
 
@@ -1072,7 +1073,15 @@ export class Xslt {
         );
 
         if (!selection.selectedTemplate) {
-            // No matching template in imported stylesheets
+            // The built-in templates are treated as if they were imported (XSLT 1.0 section 2.7).
+            if (currentNode.nodeType === DOM_ELEMENT_NODE || currentNode.nodeType === DOM_DOCUMENT_NODE) {
+                const templates = this.collectTemplates(currentTemplateContext.template, currentMode);
+                await this.applyBuiltInTemplate(currentNode, templates, currentMode, context, output);
+            } else if (this.isTextNode(currentNode)) {
+                this.copySourceText(currentNode, output);
+            } else if (currentNode.nodeType === DOM_ATTRIBUTE_NODE && output) {
+                this.appendText(currentNode.nodeValue, output);
+            }
             return;
         }
 
@@ -1384,6 +1393,108 @@ export class Xslt {
                 }
             }
         }
+    }
+
+    /** Sets the output properties to their values when there is no `xsl:output`. */
+    private resetOutputProperties() {
+        this.outputMethod = this.options.outputMethod || 'xml';
+        this.outputVersion = '';
+        this.outputIndent = false;
+        this.itemSeparator = '';
+        this.outputProperties = {};
+    }
+
+    /** Whether the value of a yes-or-no attribute is yes. XSLT 3.0 also accepts `true` and `1`. */
+    private isYes(value: string): boolean {
+        return ['yes', 'true', '1'].includes(value.trim());
+    }
+
+    /**
+     * Implements `xsl:output`. If there is more than one, their attributes are merged. They
+     * are processed from the lowest to the highest import precedence, so the last value is
+     * the one used, except for `cdata-section-elements`, that adds up (XSLT 1.0 section 16).
+     * @param template The `xsl:output` element.
+     */
+    protected xsltOutput(template: XNode) {
+        const method = xmlGetAttribute(template, 'method');
+        if (method) {
+            this.outputMethod = method as typeof this.outputMethod;
+        }
+        this.outputVersion = xmlGetAttribute(template, 'version') ?? this.outputVersion;
+        this.itemSeparator = xmlGetAttribute(template, 'item-separator') ?? this.itemSeparator;
+        const indent = xmlGetAttribute(template, 'indent');
+        if (indent) {
+            this.outputIndent = this.isYes(indent);
+        }
+
+        const properties = this.readOutputProperties(template);
+        if (properties.cdataSectionElements) {
+            properties.cdataSectionElements.push(...(this.outputProperties.cdataSectionElements ?? []));
+        }
+        this.outputProperties = { ...this.outputProperties, ...properties };
+    }
+
+    /**
+     * Reads the attributes that `xsl:output` and `xsl:result-document` have in common, and
+     * are only used to serialize the result.
+     * @param template The element.
+     * @param context If given, the attributes are attribute value templates.
+     * @returns The properties of the attributes that are present.
+     */
+    private readOutputProperties(template: XNode, context?: ExprContext): Partial<XmlOutputOptions> {
+        const read = (name: string): string | undefined => {
+            const value = xmlGetAttribute(template, name);
+            if (value === null || value === undefined) {
+                return undefined;
+            }
+            return context ? this.xsltAttributeValue(value, context) : value;
+        };
+        const properties: Partial<XmlOutputOptions> = {};
+
+        const texts = {
+            encoding: 'encoding',
+            mediaType: 'media-type',
+            doctypePublic: 'doctype-public',
+            doctypeSystem: 'doctype-system'
+        } as const;
+        for (const property of Object.keys(texts) as (keyof typeof texts)[]) {
+            const value = read(texts[property]);
+            if (value !== undefined) {
+                properties[property] = value;
+            }
+        }
+
+        const omitXmlDeclaration = read('omit-xml-declaration');
+        if (omitXmlDeclaration) {
+            properties.omitXmlDeclaration = this.isYes(omitXmlDeclaration);
+        }
+        const includeContentType = read('include-content-type');
+        if (includeContentType) {
+            properties.includeContentType = this.isYes(includeContentType);
+        }
+        const standalone = read('standalone');
+        if (standalone) {
+            // XSLT 2.0 has a third value, `omit`, which is the same as no value.
+            const value = this.isYes(standalone) ? 'yes' : 'no';
+            properties.standalone = standalone.trim() === 'omit' ? undefined : value;
+        }
+
+        const cdataSectionElements = read('cdata-section-elements');
+        if (cdataSectionElements) {
+            const namespaceNodes = template.getNamespaceNodes();
+            properties.cdataSectionElements = cdataSectionElements.trim().split(/\s+/).map((name) => {
+                const [prefix, localName] = name.includes(':') ? name.split(':') : ['', name];
+                const namespaceNode = namespaceNodes.find((n) => n.nodeName === prefix);
+                if (prefix && !namespaceNode) {
+                    throw new Error(
+                        `<${template.nodeName}>: the prefix of "${name}", in cdata-section-elements, is not declared.`
+                    );
+                }
+                return { namespaceUri: namespaceNode?.nodeValue ?? '', localName };
+            });
+        }
+
+        return properties;
     }
 
     /**
@@ -2207,7 +2318,8 @@ export class Xslt {
      */
     private async loadStylesheetTree(root: XNode): Promise<StylesheetTree> {
         const tree: StylesheetTree = { levels: [] };
-        await this.loadStylesheetLevel(root, tree, [], new Map());
+        const uri = this.options.stylesheetUri;
+        await this.loadStylesheetLevel(root, tree, uri ? [uri] : [], new Map());
 
         // Levels are added to the tree after the ones they import, so their
         // order is the order of import precedence.
@@ -2231,8 +2343,9 @@ export class Xslt {
      * and adds the resulting levels to the tree.
      * @param root The root element of the module.
      * @param tree The tree to add the levels to.
-     * @param ancestors The `href` of the modules being loaded, to detect circular references.
-     * @param sources The text of the modules fetched so far, by `href`.
+     * @param ancestors The URIs of the modules being loaded, to detect circular references.
+     * The last one is the URI of this module. It is empty if the URI of the main one is not known.
+     * @param sources The text of the modules fetched so far, by URI.
      */
     private async loadStylesheetLevel(
         root: XNode,
@@ -2274,10 +2387,11 @@ export class Xslt {
                 }
 
                 const elementName = isImport ? 'xsl:import' : 'xsl:include';
-                const href = xmlGetAttribute(child, 'href');
-                if (!href) {
+                const reference = xmlGetAttribute(child, 'href');
+                if (!reference) {
                     throw new Error(`<${elementName}> with no href attribute defined.`);
                 }
+                const href = resolveUri(reference, moduleAncestors[moduleAncestors.length - 1]);
 
                 if (moduleAncestors.includes(href)) {
                     this.warningsCallback(`XSLT Warning: <${elementName}> ignored: "${href}" imports or includes itself.`);
@@ -2309,9 +2423,9 @@ export class Xslt {
 
     /**
      * Fetches and parses a stylesheet module.
-     * @param href The URI, as written in the stylesheet.
+     * @param href The URI, already resolved.
      * @param elementName The name of the instruction, for error messages.
-     * @param sources The text of the modules fetched so far, by `href`.
+     * @param sources The text of the modules fetched so far, by URI.
      * @returns The root element of the module.
      */
     private async loadStylesheetModule(href: string, elementName: string, sources: Map<string, string>): Promise<XNode> {
@@ -2320,11 +2434,47 @@ export class Xslt {
         }
 
         const root = this.xmlParser.xmlParse(sources.get(href)).documentElement as XNode | null;
-        if (!root || !(this.isXsltElement(root, 'stylesheet') || this.isXsltElement(root, 'transform'))) {
-            throw new Error(`<${elementName}>: "${href}" is not a stylesheet. Its root element must be <xsl:stylesheet> or <xsl:transform>.`);
+        if (root && (this.isXsltElement(root, 'stylesheet') || this.isXsltElement(root, 'transform'))) {
+            return root;
         }
 
-        return root;
+        const version = root?.childNodes.find(
+            (n) => n.nodeType === DOM_ATTRIBUTE_NODE && this.isXsltElement(n, 'version')
+        );
+        if (!version) {
+            throw new Error(
+                `<${elementName}>: "${href}" is not a stylesheet. Its root element must be <xsl:stylesheet> or ` +
+                '<xsl:transform>, or have an xsl:version attribute.'
+            );
+        }
+        return this.expandSimplifiedStylesheet(root, version.nodeValue);
+    }
+
+    /**
+     * Converts a simplified stylesheet, which is only a literal result element, to the
+     * equivalent `<xsl:stylesheet>` with a template for the document node (XSLT 1.0 section 2.3).
+     * @param literal The literal result element.
+     * @param version The value of its `xsl:version` attribute.
+     * @returns The `<xsl:stylesheet>` element.
+     */
+    private expandSimplifiedStylesheet(literal: XNode, version: string): XNode {
+        const stylesheetDocument = this.xmlParser.xmlParse(
+            '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"/></xsl:stylesheet>'
+        );
+        const stylesheet = stylesheetDocument.documentElement as XNode;
+        domSetAttribute(stylesheet, 'version', version);
+
+        const template = stylesheet.childNodes.find((n) => n.nodeType === DOM_ELEMENT_NODE);
+        domAppendChild(template, literal);
+
+        // The stylesheet of an instruction is found through its owner document.
+        const adopt = (node: XNode) => {
+            node.ownerDocument = stylesheetDocument;
+            node.childNodes.filter((n) => n.nodeType !== DOM_ATTRIBUTE_NODE).forEach(adopt);
+        };
+        adopt(literal);
+
+        return stylesheet;
     }
 
     /**
@@ -4982,9 +5132,8 @@ export class Xslt {
     protected async xsltResultDocument(context: ExprContext, template: XNode): Promise<void> {
         const hrefExpr = xmlGetAttribute(template, 'href') || '';
         const methodAttr = xmlGetAttribute(template, 'method') || this.outputMethod || 'xml';
-        const omitXmlDeclaration = xmlGetAttribute(template, 'omit-xml-declaration') || this.outputOmitXmlDeclaration;
         const indentAttr = xmlGetAttribute(template, 'indent');
-        const indent = indentAttr ? indentAttr === 'yes' : this.outputIndent;
+        const indent = indentAttr ? this.isYes(indentAttr) : this.outputIndent;
 
         // Evaluate href as attribute value template
         const href = this.xsltAttributeValue(hrefExpr, context);
@@ -5013,7 +5162,9 @@ export class Xslt {
             outputVersion: this.outputVersion,
             itemSeparator: this.itemSeparator,
             indent,
-            stripWhitespaceOutput: this.options.stripWhitespaceOutput
+            stripWhitespaceOutput: this.options.stripWhitespaceOutput,
+            ...this.outputProperties,
+            ...this.readOutputProperties(template, context)
         });
 
         // Store in result documents map
