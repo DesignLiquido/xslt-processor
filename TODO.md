@@ -16,11 +16,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### Other instructions
 
-- [ ] `xsl:fallback`:
-  - inside an instruction that is supported, it is an error. It should do nothing;
-  - only the first one of an instruction runs. All of them should;
-  - in forwards-compatible mode, an unknown instruction without it is ignored. It should be an error.
-- [ ] `xsl:version` is ignored in the main stylesheet when it is a simplified one, so it is always processed as version 1.0.
+- [ ] In a simplified main stylesheet, XPath expressions don't see the namespace prefixes declared on its root element.
 
 ### XPath 1.0 and source documents
 
@@ -105,7 +101,7 @@ These are incomplete:
 - [ ] `xsl:accumulator`: declarations are accepted, but the rules never run, and `accumulator-before()` and `accumulator-after()` don't exist.
 - [ ] `xsl:iterate`: `xsl:next-iteration` has to be a direct child, and cannot be inside `xsl:choose` or `xsl:if`.
 - [ ] `xsl:iterate`: `position()` and `last()` are always 1.
-- [ ] `xsl:try`: the `select` attribute, and the `$err:*` variables in `xsl:catch`.
+- [ ] `xsl:try`: the `select` attribute, text written directly inside it, and the `$err:*` variables in `xsl:catch`.
 - [ ] `xsl:evaluate`: `xsl:with-param`.
 - [ ] `xsl:on-empty` and `xsl:on-non-empty` only work inside `xsl:for-each`, `xsl:for-each-group` and `xsl:apply-templates`, not inside elements.
 - [ ] `xsl:mode`: `on-no-match` is ignored.
