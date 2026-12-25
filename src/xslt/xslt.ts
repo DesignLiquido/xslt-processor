@@ -296,9 +296,9 @@ export class Xslt {
         this.xmlParser = new XmlParser();
         this.matchResolver = new MatchResolver();
         this.options = {
-            cData: options.cData === true,
-            escape: options.escape === true,
-            selfClosingTags: options.selfClosingTags === true,
+            cData: options.cData !== false,
+            escape: options.escape !== false,
+            selfClosingTags: options.selfClosingTags !== false,
             outputMethod: options.outputMethod,
             parameters: options.parameters || [],
             stripWhitespaceOutput: options.stripWhitespaceOutput === true

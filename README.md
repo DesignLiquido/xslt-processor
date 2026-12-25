@@ -512,6 +512,8 @@ Whitespace-only text nodes are no longer dropped from the output. Source whitesp
 
 Since version 6.0.2, the `text` output method (`<xsl:output method="text"/>`) no longer escapes text, as the XSLT standard requires: `&`, `<` and `>` are written as they are, not as `&amp;`, `&lt;` and `&gt;`. Before, they were escaped whenever the `escape` option was on, which is the default. The `xml` and `html` output methods are unchanged.
 
+Since version 6.2.0, `cData`, `escape` and `selfClosingTags` are `true` unless you set them to `false`, as documented in [`Xslt` class options](#xslt-class-options). Before, passing any options object to `Xslt` turned off the ones it did not mention. If you relied on that, set them to `false` explicitly.
+
 #### Version 2
 
 Until version 2.3.1, use like the example below:

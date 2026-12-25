@@ -15,6 +15,36 @@ import { XmlParser } from '../../src/dom';
 import { Xslt } from '../../src/xslt';
 
 describe('xslt', () => {
+    describe('options', () => {
+        const transform = async (...options: ConstructorParameters<typeof Xslt>) => {
+            const xmlParser = new XmlParser();
+            const xslt = xmlParser.xmlParse(
+                '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+                '<xsl:template match="/"><r><a/><b>1 &lt; 2</b></r></xsl:template></xsl:stylesheet>'
+            );
+            return await new Xslt(...options).xsltProcess(xmlParser.xmlParse('<d/>'), xslt);
+        };
+
+        it.each([
+            ['no options', undefined],
+            ['an empty object', {}],
+            ['an unrelated option', { parameters: [] }],
+            ['undefined values', { cData: undefined, escape: undefined, selfClosingTags: undefined }]
+        ])('escape and selfClosingTags are on with %s', async (_name, options) => {
+            expect(await transform(options)).toBe('<r><a/><b>1 &lt; 2</b></r>');
+        });
+
+        it('turning one off leaves the others on', async () => {
+            expect(await transform({ escape: false })).toBe('<r><a/><b>1 < 2</b></r>');
+            expect(await transform({ selfClosingTags: false })).toBe('<r><a></a><b>1 &lt; 2</b></r>');
+        });
+
+        it('cData is on unless it is turned off', () => {
+            expect(new Xslt({ parameters: [] }).options.cData).toBe(true);
+            expect(new Xslt({ cData: false }).options.cData).toBe(false);
+        });
+    });
+
     describe('xsl:template', () => {
         it('Trivial', async () => {
             const xmlString = (
@@ -691,3 +721,4 @@ describe('xslt', () => {
             assert.equal(outXmlString, '<result>Widget</result>');
         });
     });
+});
