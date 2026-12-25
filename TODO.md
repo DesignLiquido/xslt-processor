@@ -2,7 +2,7 @@
 
 What is missing or incomplete, compared with the W3C specifications for [XSLT 1.0](https://www.w3.org/TR/xslt-10/), [XSLT 2.0](https://www.w3.org/TR/xslt20/) and [XSLT 3.0](https://www.w3.org/TR/xslt-30/).
 
-Last checked against version 6.1.0 (December 2026), by running small stylesheets. The list is not exhaustive: a feature that is not mentioned here is not guaranteed to be complete.
+Last checked against version 6.2.0 (December 2026), by running small stylesheets. The list is not exhaustive: a feature that is not mentioned here is not guaranteed to be complete.
 
 Please remove an item in the same PR that implements it. What was added in each version is in the [releases](https://github.com/DesignLiquido/xslt-processor/releases).
 
@@ -29,10 +29,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 1.0 and source documents
 
-- [ ] `id()` function.
-- [ ] `namespace::` axis.
-- [ ] `unparsed-entity-uri()` always returns an empty string, because the DTD is not parsed.
-- [ ] An identity transform of a document that has a `<!DOCTYPE>` gives an empty result.
+- [ ] Only the internal DTD subset is read, for `id()` and `unparsed-entity-uri()`. Its default attribute values and the entities it declares, such as `&name;`, are not used.
+- [ ] `unparsed-entity-uri()` gives the URI as it is written, not resolved against the location of the document.
+- [ ] A `node()` template used for the whole document, as in an identity transform, only processes the first node: a comment or processing instruction before the document element hides the rest, and the ones after it are lost.
 
 ## XSLT 2.0
 
@@ -94,7 +93,7 @@ These are incomplete:
 - [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.
 - [ ] `xs:QName` does not see the prefixes declared below the root of the stylesheet, and an unknown prefix is not an error. `QName()` and `resolve-QName()` give strings, such as `{uri}name`, that can't be compared with `xs:QName` values.
 - [ ] `max()` and `min()` compare strings as numbers if all of them are numbers: `max(('9', '10'))` gives `10`, not `9`. Text that is not a number gives `NaN` in `sum()` and `avg()`, instead of an error.
-- [ ] `element-available()` and `function-available()` return `false` for XSLT 2.0+ instructions and XPath 2.0+ functions that do work.
+- [ ] `element-available()` and `function-available()` return `false` for most XSLT 2.0+ instructions and XPath 2.0+ functions that do work.
 
 ## XSLT 3.0
 
@@ -127,6 +126,7 @@ These are incomplete:
 - [ ] `xsl:use-package` is only accepted inside `xsl:package`, not inside `xsl:stylesheet`.
 - [ ] `match` templates without a name are not found through a used package, and cannot be overridden.
 - [ ] Variables of a used package are not visible in templates.
+- [ ] `xsl:override` of a named template has no effect: the original template runs. If the package exposes it with `component="*"`, the override is an error ("component not found").
 
 ### Streaming
 

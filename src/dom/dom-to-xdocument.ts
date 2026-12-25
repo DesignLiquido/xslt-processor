@@ -12,6 +12,7 @@ import {
     DOM_PROCESSING_INSTRUCTION_NODE,
     DOM_TEXT_NODE
 } from '../constants';
+import { createDocumentType } from './document-type';
 import { XDocument } from './xdocument';
 import { XNode } from './xnode';
 
@@ -28,6 +29,17 @@ export function domDocumentToXDocument(nativeNode: Document | Node): XDocument {
         const xDoc = new XDocument();
         const childNodes = nativeNode.childNodes;
         for (let i = 0; i < childNodes.length; i++) {
+            if (childNodes[i].nodeType === DOM_DOCUMENT_TYPE_NODE) {
+                const doctype = childNodes[i] as DocumentType;
+                xDoc.doctype = createDocumentType(
+                    doctype.name,
+                    doctype.publicId,
+                    doctype.systemId,
+                    // Not in the current DOM standard, but some implementations have it.
+                    (doctype as { internalSubset?: string | null }).internalSubset ?? ''
+                );
+                continue;
+            }
             const converted = convertNode(childNodes[i], xDoc);
             if (converted) {
                 converted.siblingPosition = xDoc.childNodes.length;
@@ -104,11 +116,6 @@ function convertNode(nativeNode: Node, ownerDoc: XDocument): XNode | null {
         case DOM_PROCESSING_INSTRUCTION_NODE: {
             const pi = nativeNode as ProcessingInstruction;
             return XNode.create(DOM_PROCESSING_INSTRUCTION_NODE, pi.target, pi.data, ownerDoc);
-        }
-
-        case DOM_DOCUMENT_TYPE_NODE: {
-            const dt = nativeNode as DocumentType;
-            return XNode.create(DOM_DOCUMENT_TYPE_NODE, '#dtd-section', dt.name, ownerDoc);
         }
 
         case DOM_DOCUMENT_FRAGMENT_NODE: {

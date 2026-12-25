@@ -7,6 +7,7 @@ import {
     DOM_DOCUMENT_NODE,
     DOM_DOCUMENT_TYPE_NODE,
     DOM_ELEMENT_NODE,
+    DOM_NAMESPACE_NODE,
     DOM_PROCESSING_INSTRUCTION_NODE,
     DOM_TEXT_NODE,
     HTML_VOID_ELEMENTS
@@ -40,6 +41,7 @@ export function xmlValue(node: XNode, disallowBrowserSpecificOptimization: boole
         case DOM_ATTRIBUTE_NODE:
         case DOM_COMMENT_NODE:
         case DOM_PROCESSING_INSTRUCTION_NODE:
+        case DOM_NAMESPACE_NODE:
             return node.nodeValue;
         case DOM_ELEMENT_NODE:
         case DOM_DOCUMENT_NODE:

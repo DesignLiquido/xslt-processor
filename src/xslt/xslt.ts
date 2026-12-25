@@ -34,6 +34,7 @@ import {
     DOM_DOCUMENT_FRAGMENT_NODE,
     DOM_DOCUMENT_NODE,
     DOM_ELEMENT_NODE,
+    DOM_NAMESPACE_NODE,
     DOM_PROCESSING_INSTRUCTION_NODE,
     DOM_TEXT_NODE
 } from '../constants';
@@ -1296,6 +1297,14 @@ export class Xslt {
                 if (!this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.namespaceUri)) {
                     domSetAttribute(destination, nsAttr, source.namespaceUri);
                 }
+            }
+        } else if (source.nodeType === DOM_NAMESPACE_NODE && destination.nodeType === DOM_ELEMENT_NODE) {
+            const nsAttr = source.nodeName ? `xmlns:${source.nodeName}` : 'xmlns';
+            // `xml` needs no declaration, and a default namespace would change
+            // the name of an element that has no prefix.
+            const isAllowed = source.nodeName ? source.nodeName !== 'xml' : destination.nodeName.includes(':');
+            if (isAllowed && !this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.nodeValue)) {
+                domSetAttribute(destination, nsAttr, source.nodeValue);
             }
         }
 

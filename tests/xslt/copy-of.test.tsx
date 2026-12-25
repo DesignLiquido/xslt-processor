@@ -74,4 +74,29 @@ describe('xsl:copy-of', () => {
         const html = await xsltClass.xsltProcess(xml, xslt);
         assert.equal(html, '<h1><D>Hello</D>-<D>World</D></h1>');
     });
+
+    it('copies namespace nodes as declarations', async () => {
+        const xmlParser = new XmlParser();
+        const stylesheet = xmlParser.xmlParse(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+            <xsl:template match="/"><o><xsl:copy-of select="/*/namespace::*"/></o></xsl:template>
+        </xsl:stylesheet>`);
+        // The default namespace is not copied: `o` is in no namespace.
+        const document = xmlParser.xmlParse('<r xmlns="urn:d" xmlns:q="urn:q"/>');
+
+        assert.equal(await new Xslt().xsltProcess(document, stylesheet), '<o xmlns:q="urn:q"/>');
+    });
+
+    it.each([
+        '<!DOCTYPE r>',
+        '<?xml version="1.0"?>\n<!DOCTYPE r SYSTEM "r.dtd">\n',
+        '<!DOCTYPE r [<!ELEMENT r ANY><!ENTITY a "]>">]>'
+    ])('copies a document that starts with %s', async (prolog) => {
+        const xmlParser = new XmlParser();
+        const stylesheet = xmlParser.xmlParse(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+            <xsl:template match="@*|node()"><xsl:copy><xsl:apply-templates select="@*|node()"/></xsl:copy></xsl:template>
+        </xsl:stylesheet>`);
+
+        const result = await new Xslt().xsltProcess(xmlParser.xmlParse(`${prolog}<r a="1"><i>1</i></r>`), stylesheet);
+        assert.equal(result, '<r a="1"><i>1</i></r>');
+    });
 });

@@ -9,10 +9,13 @@ import {
     DOM_PROCESSING_INSTRUCTION_NODE,
     DOM_TEXT_NODE
 } from '../constants';
+import { XDocumentType } from './document-type';
 import { XNode } from './xnode';
 
 export class XDocument extends XNode {
     documentElement: any;
+    /** The document type declaration, which is not a node of the tree. */
+    doctype: XDocumentType | null = null;
 
     constructor() {
         // NOTE(mesch): According to the DOM Spec, ownerDocument of a

@@ -438,7 +438,8 @@ function nodeMatchesSinglePattern(
         try {
             // Evaluate pattern from document root
             // If pattern doesn't start with '/', add '//' to match anywhere in document
-            const evaluationPattern = pattern.startsWith('/') ? pattern : '//' + pattern;
+            // (`id()` and `key()` already find nodes anywhere)
+            const evaluationPattern = /^(\/|(id|key)\s*\()/.test(pattern) ? pattern : '//' + pattern;
             const rootContext = context.clone([context.root], 0);
 
             // Use xPathEval for pattern evaluation (handles // patterns correctly)

@@ -10,6 +10,8 @@ export const DOM_COMMENT_NODE = 8;
 export const DOM_DOCUMENT_NODE = 9;
 export const DOM_DOCUMENT_TYPE_NODE = 10;
 export const DOM_DOCUMENT_FRAGMENT_NODE = 11;
+// From DOM Level 3 XPath: the W3C DOM has no namespace nodes.
+export const DOM_NAMESPACE_NODE = 13;
 export const DOM_NOTATION_NODE = 12;
 
 // HTML void elements (https://html.spec.whatwg.org/multipage/syntax.html#void-elements):

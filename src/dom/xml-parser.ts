@@ -10,6 +10,7 @@ import {
     domCreateProcessingInstruction
 } from './functions';
 
+import { findDocumentTypeEnd, parseDocumentType } from './document-type';
 import { XDocument } from './xdocument';
 import {
     XML10_ATTRIBUTE,
@@ -86,6 +87,33 @@ export class XmlParser {
             n = n.parentNode;
         }
         return map;
+    }
+
+    /**
+     * Parses a `<!DOCTYPE ...>`. The one of the document is not a node: it is kept in the
+     * `doctype` property. Inside an element, for example in a template, it is not valid XML,
+     * but it is accepted, and becomes a node.
+     * @param text The text being parsed.
+     * @param start The position of its `<`.
+     * @param xmlDocument The document being created.
+     * @param parent The current parent node.
+     * @returns The position of its `>`, or `start` if it is not closed.
+     */
+    private parseDocumentTypeAt(text: string, start: number, xmlDocument: XDocument, parent: XNode): number {
+        const contentStart = start + '<!DOCTYPE'.length;
+        const end = findDocumentTypeEnd(text, contentStart);
+        if (end < 0) {
+            return start;
+        }
+
+        const content = text.slice(contentStart, end).trimStart();
+        if (parent === xmlDocument) {
+            xmlDocument.doctype = parseDocumentType(content);
+        } else {
+            // See https://github.com/DesignLiquido/xslt-processor/issues/30
+            domAppendChild(parent, domCreateDTDSection(xmlDocument, content));
+        }
+        return end;
     }
 
     /**
@@ -179,15 +207,7 @@ export class XmlParser {
                             i += endTagIndex + 6;
                         }
                     } else if (htmlText.slice(i + 1, i + 9) === '!DOCTYPE') {
-                        let endTagIndex = htmlText.slice(i + 9).indexOf('>');
-                        if (endTagIndex >= 0) {
-                            const dtdValue = htmlText.slice(i + 9, i + endTagIndex + 9).trimStart();
-                            // TODO: Not sure if this is a good solution.
-                            // Trying to implement this: https://github.com/DesignLiquido/xslt-processor/issues/30
-                            const node = domCreateDTDSection(xmlDocument, dtdValue);
-                            domAppendChild(parent, node);
-                            i += endTagIndex + 9;
-                        }
+                        i = this.parseDocumentTypeAt(htmlText, i, xmlDocument, parent);
                     } else {
                         tag = true;
                     }
@@ -333,15 +353,7 @@ export class XmlParser {
                         i += endTagIndex + 11;
                     }
                 } else if (xml.slice(i + 1, i + 9) === '!DOCTYPE') { // "!DOCTYPE" can be used in a XSLT template.
-                    let endTagIndex = xml.slice(i + 9).indexOf('>');
-                    if (endTagIndex >= 0) {
-                        const dtdValue = xml.slice(i + 9, i + endTagIndex + 9).trimStart();
-                        // TODO: Not sure if this is a good solution.
-                        // Trying to implement this: https://github.com/DesignLiquido/xslt-processor/issues/30
-                        const node = domCreateDTDSection(xmlDocument, dtdValue);
-                        domAppendChild(parent, node);
-                        i += endTagIndex + 9;
-                    }
+                    i = this.parseDocumentTypeAt(xml, i, xmlDocument, parent);
                 } else {
                     tag = true;
                 }
