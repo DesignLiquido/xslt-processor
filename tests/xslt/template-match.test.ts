@@ -56,4 +56,42 @@ describe('xsl:template match patterns', () => {
 
         expect(await new Xslt().xsltProcess(document, stylesheet)).toBe('iqIQ');
     });
+
+    describe('without a template for the document node', () => {
+        const document = '<!-- c --><?p d?><r a="1"><i>1</i><i>2</i></r><!-- e -->';
+
+        const transform = async (content: string) => {
+            const parser = new XmlParser();
+            const stylesheet = parser.xmlParse(
+                `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</xsl:stylesheet>`
+            );
+            return new Xslt().xsltProcess(parser.xmlParse(document), stylesheet);
+        };
+
+        it('processes all the children of the document in an identity transform', async () => {
+            const result = await transform(
+                '<xsl:template match="@*|node()"><xsl:copy><xsl:apply-templates select="@*|node()"/></xsl:copy></xsl:template>'
+            );
+            expect(result).toBe(document);
+        });
+
+        it.each(['/r/i', '//i', 'r/i', 'i'])('processes all the nodes that match "%s"', async (pattern) => {
+            const result = await transform(`<xsl:template match="${pattern}">[<xsl:value-of select="."/>]</xsl:template>`);
+            expect(result).toBe('[1][2]');
+        });
+
+        it('counts the position of the document element among its siblings', async () => {
+            const result = await transform(
+                '<xsl:template match="r"><xsl:value-of select="position()"/>/<xsl:value-of select="last()"/></xsl:template>'
+            );
+            expect(result).toBe('3/4');
+        });
+
+        it('has the global variables in scope', async () => {
+            const result = await transform(
+                '<xsl:variable name="g" select="\'G\'"/><xsl:template match="i"><xsl:value-of select="$g"/></xsl:template>'
+            );
+            expect(result).toBe('GG');
+        });
+    });
 });

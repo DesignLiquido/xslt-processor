@@ -31,7 +31,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 - [ ] Only the internal DTD subset is read, for `id()` and `unparsed-entity-uri()`. Its default attribute values and the entities it declares, such as `&name;`, are not used.
 - [ ] `unparsed-entity-uri()` gives the URI as it is written, not resolved against the location of the document.
-- [ ] A `node()` template used for the whole document, as in an identity transform, only processes the first node: a comment or processing instruction before the document element hides the rest, and the ones after it are lost.
 
 ## XSLT 2.0
 
