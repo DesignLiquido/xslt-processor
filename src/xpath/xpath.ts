@@ -15,6 +15,20 @@ import { LocationExpr } from './expressions/location-expr';
 import { UnionExpr } from './expressions/union-expr';
 
 /**
+ * A sort key, as defined by an `xsl:sort` element.
+ */
+export interface SortKeyDefinition {
+    expr: Expression;
+    /** `number`, or `text` for any other value. */
+    type: string;
+    /** `descending`, or `ascending` for any other value. */
+    order: string;
+    lang?: string | null;
+    /** `upper-first` or `lower-first`. */
+    caseOrder?: string | null;
+}
+
+/**
  * XPath class that uses the new lexer/parser implementation
  * while maintaining API compatibility with the old implementation.
  */
@@ -127,46 +141,34 @@ export class XPath {
      * @param context The expression context with nodes to sort.
      * @param sort Array of sort specifications.
      */
-    xPathSort(context: ExprContext, sort: any[]) {
+    xPathSort(context: ExprContext, sort: SortKeyDefinition[]) {
         if (sort.length === 0) {
             return;
         }
 
-        const sortList: { node: XNode; key: { value: any; order: string }[] }[] = [];
+        const comparators = sort.map((definition) => this.createSortComparator(definition));
+        const sortList: { node: XNode; index: number; keys: any[] }[] = [];
 
         for (let i = 0; i < context.contextSize(); ++i) {
             const node = context.nodeList[i];
-            const sortItem = {
-                node,
-                key: [] as { value: any; order: string }[]
-            };
             const clonedContext = context.clone([node], 0);
-
-            for (const s of sort) {
-                const value = s.expr.evaluate(clonedContext);
-
-                let evalue: any;
-                if (s.type === 'text') {
-                    evalue = value.stringValue();
-                } else if (s.type === 'number') {
-                    evalue = value.numberValue();
-                }
-                sortItem.key.push({
-                    value: evalue,
-                    order: s.order
-                });
-            }
-
-            // Make sort stable by adding index as lowest priority
-            sortItem.key.push({
-                value: i,
-                order: 'ascending'
+            const keys = sort.map((definition) => {
+                const value = definition.expr.evaluate(clonedContext);
+                return definition.type === 'number' ? value.numberValue() : value.stringValue();
             });
-
-            sortList.push(sortItem);
+            sortList.push({ node, index: i, keys });
         }
 
-        sortList.sort(this.xPathSortByKey);
+        sortList.sort((a, b) => {
+            for (let i = 0; i < comparators.length; ++i) {
+                const result = comparators[i](a.keys[i], b.keys[i]);
+                if (result !== 0) {
+                    return result;
+                }
+            }
+            // Nodes with equal keys stay in their original order.
+            return a.index - b.index;
+        });
 
         const nodes: XNode[] = [];
         for (let i = 0; i < sortList.length; ++i) {
@@ -180,19 +182,48 @@ export class XPath {
     }
 
     /**
-     * Comparison function for sorting.
+     * Creates the function that compares two values of a sort key.
+     *
+     * Text is compared by the rules of a language only if `lang` or `case-order` asks for it.
+     * Otherwise it is compared by code units, so that the order doesn't depend on the system.
      */
-    private xPathSortByKey(v1: any, v2: any): number {
-        for (let i = 0; i < v1.key.length; ++i) {
-            const o = v1.key[i].order === 'descending' ? -1 : 1;
-            if (v1.key[i].value > v2.key[i].value) {
-                return +1 * o;
-            }
-            if (v1.key[i].value < v2.key[i].value) {
-                return -1 * o;
-            }
+    private createSortComparator(definition: SortKeyDefinition): (a: any, b: any) => number {
+        const direction = definition.order === 'descending' ? -1 : 1;
+
+        if (definition.type === 'number') {
+            return (a: number, b: number) => {
+                // NaN comes before all other numbers (XSLT 1.0 section 10).
+                if (isNaN(a) || isNaN(b)) {
+                    return (Number(isNaN(b)) - Number(isNaN(a))) * direction;
+                }
+                return a === b ? 0 : (a < b ? -1 : 1) * direction;
+            };
         }
-        return 0;
+
+        if (definition.lang || definition.caseOrder) {
+            const collator = this.createCollator(definition.lang, definition.caseOrder);
+            return (a: string, b: string) => collator.compare(a, b) * direction;
+        }
+
+        return (a: string, b: string) => (a === b ? 0 : (a < b ? -1 : 1) * direction);
+    }
+
+    private createCollator(lang?: string | null, caseOrder?: string | null): Intl.Collator {
+        const options: Intl.CollatorOptions = {};
+        if (caseOrder === 'upper-first') {
+            options.caseFirst = 'upper';
+        } else if (caseOrder === 'lower-first') {
+            options.caseFirst = 'lower';
+        }
+
+        // English is the default because the language of the system would make the order depend on it.
+        const defaultLanguage = 'en';
+        try {
+            return new Intl.Collator([lang || defaultLanguage, defaultLanguage], options);
+        } catch {
+            // `lang` is not a valid language tag.
+            return new Intl.Collator(defaultLanguage, options);
+        }
     }
 
     /**

@@ -26,7 +26,7 @@ import {
     xmlValue,
     xmlValueLegacyBehavior
 } from '../dom';
-import { ExprContext, XPath, MatchResolver } from '../xpath';
+import { ExprContext, XPath, MatchResolver, SortKeyDefinition } from '../xpath';
 
 import {
     DOM_ATTRIBUTE_NODE,
@@ -73,6 +73,7 @@ import {
 } from './xslt-accumulator';
 import { TemplatePriorityInterface } from './template-mechanics';
 import { resolveUri } from './uri';
+import { classifyFormatCharacters, formatNumberWithToken, NumberFormatOptions } from './numbering';
 
 /**
  * A stylesheet level (XSLT 2.0 section 3.10.3): a stylesheet module together with
@@ -692,12 +693,11 @@ export class Xslt {
     /**
      * Handle unknown XSLT instructions per XSLT 1.0 Section 2.5 (Forwards-Compatible Processing).
      *
-     * In forwards-compatible mode (version > 1.0):
-     * - If the instruction has an xsl:fallback child, execute the fallback
-     * - Otherwise, the instruction is silently ignored
+     * If the instruction has an `xsl:fallback` child, it is executed, unless the
+     * stylesheet version is 1.0: in it, an unknown instruction is always an error.
      *
-     * In strict mode (version = 1.0):
-     * - Unknown instructions are an error
+     * Without `xsl:fallback`, the instruction is silently ignored in forwards-compatible
+     * mode (a version other than 1.0, 2.0 and 3.0), and is an error otherwise.
      *
      * @param context The Expression Context
      * @param template The unknown XSLT instruction element
@@ -706,27 +706,32 @@ export class Xslt {
     protected async xsltUnknownInstruction(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
         const elementName = `xsl:${template.localName}`;
 
-        if (this.forwardsCompatible) {
-            // Forwards-compatible mode: look for xsl:fallback child
+        const version = context.xsltVersion || '1.0';
+
+        if (this.forwardsCompatible || version !== '1.0') {
             const fallback = this.getFallbackElement(template);
 
             if (fallback) {
-                // Execute the fallback content
                 await this.xsltChildNodes(context, fallback, output);
+                return;
             }
-            // If no fallback, silently ignore the unknown instruction
-            // (Per XSLT 1.0 Section 2.5: "if the instruction element...does not have
-            // an xsl:fallback child element, then the XSLT element is instantiated
-            // by instantiating each of its children that is in the XSLT namespace")
-            return;
+
+            if (this.forwardsCompatible) {
+                return;
+            }
+
+            throw new Error(
+                `Unknown XSLT instruction: <${elementName}>. ` +
+                `This element is not supported in XSLT ${version}. ` +
+                `Add an <xsl:fallback> child to it to define what to do instead.`
+            );
         }
 
-        // Strict mode: unknown instruction is an error
         throw new Error(
             `Unknown XSLT instruction: <${elementName}>. ` +
             `This element is not supported in XSLT 1.0. ` +
-            `If this is a future XSLT version feature, use version="2.0" or higher ` +
-            `to enable forwards-compatible processing mode.`
+            `If this is a future XSLT version feature, use version="2.0" or higher, ` +
+            `and add an <xsl:fallback> child to it to define what to do instead.`
         );
     }
 
@@ -771,7 +776,7 @@ export class Xslt {
         // are processed in sorted order, not document order. The sort keys may use
         // the variables of this template.
         const sortContext = context.clone(nodes);
-        this.xsltSort(sortContext, template);
+        this.xsltSort(sortContext, template, context);
 
         // The templates executed for each selected node have the values of the
         // xsl:with-param elements, but not the variables of this template.
@@ -1740,7 +1745,7 @@ export class Xslt {
         // before Design Liquido taking over), so if it is proven not useful,
         // this entire logic must be removed.
         const sortContext = context.clone(nodes);
-        this.xsltSort(sortContext, template);
+        this.xsltSort(sortContext, template, context);
 
         for (let i = 0; i < sortContext.contextSize(); ++i) {
             await this.xsltChildNodesExcludingConditional(
@@ -3449,11 +3454,13 @@ export class Xslt {
         const level = xmlGetAttribute(template, 'level') || 'single';
         const count = xmlGetAttribute(template, 'count');
         const from = xmlGetAttribute(template, 'from');
-        const format = xmlGetAttribute(template, 'format') || '1';
-        const lang = xmlGetAttribute(template, 'lang');
-        const letterValue = xmlGetAttribute(template, 'letter-value');
-        const groupingSeparator = xmlGetAttribute(template, 'grouping-separator');
-        const groupingSize = xmlGetAttribute(template, 'grouping-size');
+        const format = this.evaluateOptionalAttribute(template, 'format', context) || '1';
+        const formatOptions: NumberFormatOptions = {
+            lang: this.evaluateOptionalAttribute(template, 'lang', context),
+            letterValue: this.evaluateOptionalAttribute(template, 'letter-value', context),
+            groupingSeparator: this.evaluateOptionalAttribute(template, 'grouping-separator', context),
+            groupingSize: this.evaluateOptionalAttribute(template, 'grouping-size', context)
+        };
 
         let numbers: number[];
 
@@ -3467,7 +3474,7 @@ export class Xslt {
         }
 
         // Format the numbers (handles both single and multiple levels)
-        const formattedNumber = this.xsltFormatNumbers(numbers, format, groupingSeparator, groupingSize);
+        const formattedNumber = this.xsltFormatNumbers(numbers, format, formatOptions);
 
         // Create text node with the formatted number
         const textNode = domCreateTextNode(this.outputDocument, formattedNumber);
@@ -3683,16 +3690,10 @@ export class Xslt {
      * For level="multiple", numbers like [1, 2, 3] with format "1.1.1" produce "1.2.3".
      * @param numbers The numbers to format.
      * @param format The format string (e.g., "1", "1.1", "1.a.i").
-     * @param groupingSeparator Optional grouping separator.
-     * @param groupingSize Optional grouping size.
+     * @param options The other formatting attributes of `xsl:number`.
      * @returns The formatted number string.
      */
-    protected xsltFormatNumbers(
-        numbers: number[],
-        format: string,
-        groupingSeparator: string | null,
-        groupingSize: string | null
-    ): string {
+    protected xsltFormatNumbers(numbers: number[], format: string, options: NumberFormatOptions): string {
         // An empty list of numbers (no node matched `count`) formats to nothing.
         if (numbers.length === 0) return '';
 
@@ -3707,7 +3708,7 @@ export class Xslt {
                 // preceding its format token, or "." for the first format token.
                 result += tokenIndex > 0 ? separators[tokenIndex] : '.';
             }
-            result += this.xsltFormatNumber(numbers[i], tokens[tokenIndex], groupingSeparator, groupingSize);
+            result += formatNumberWithToken(numbers[i], tokens[tokenIndex], options);
         }
 
         return result + suffix;
@@ -3726,18 +3727,15 @@ export class Xslt {
         separators: string[];
         suffix: string;
     } {
-        // Alphanumeric: ASCII digits, or any character with case (letters).
-        const isAlphanumeric = (ch: string) => /[0-9]/.test(ch) || ch.toLowerCase() !== ch.toUpperCase();
-        const parts: string[] = [];
-        for (const ch of Array.from(format)) {
-            const last = parts.length - 1;
-            if (last >= 0 && isAlphanumeric(parts[last].charAt(0)) === isAlphanumeric(ch)) {
-                parts[last] += ch;
+        const parts: { text: string; isToken: boolean }[] = [];
+        for (const { character, isToken } of classifyFormatCharacters(format)) {
+            const last = parts[parts.length - 1];
+            if (last && last.isToken === isToken) {
+                last.text += character;
             } else {
-                parts.push(ch);
+                parts.push({ text: character, isToken });
             }
         }
-        const isToken = (part: string) => isAlphanumeric(part.charAt(0));
 
         let prefix = '';
         let suffix = '';
@@ -3746,16 +3744,16 @@ export class Xslt {
         let pendingSeparator = '';
 
         for (const part of parts) {
-            if (isToken(part)) {
+            if (part.isToken) {
                 if (tokens.length === 0) {
                     prefix = pendingSeparator;
                 } else {
                     separators[tokens.length] = pendingSeparator;
                 }
-                tokens.push(part);
+                tokens.push(part.text);
                 pendingSeparator = '';
             } else {
-                pendingSeparator = part;
+                pendingSeparator = part.text;
             }
         }
 
@@ -3771,173 +3769,45 @@ export class Xslt {
     }
 
     /**
-     * Formats a number according to the format string.
-     * @param number The number to format.
-     * @param format The format string (e.g., "1", "01", "a", "A", "i", "I").
-     * @param groupingSeparator Optional grouping separator.
-     * @param groupingSize Optional grouping size.
-     * @returns The formatted number string.
-     */
-    protected xsltFormatNumber(
-        number: number,
-        format: string,
-        groupingSeparator: string | null,
-        groupingSize: string | null
-    ): string {
-        if (format.match(/^0+1$/)) {
-            const width = format.length;
-            let result = number.toString().padStart(width, '0');
-            if (groupingSeparator && groupingSize) {
-                const size = parseInt(groupingSize, 10);
-                if (size > 0 && !isNaN(size)) {
-                    result = this.applyGrouping(result, groupingSeparator, size);
-                }
-            }
-            return result;
-        }
-
-        // Handle different format tokens
-        const formatChar = format.charAt(0);
-
-        let result: string;
-
-        switch (formatChar) {
-            case '1':
-                result = number.toString();
-                // Handle zero-padding (e.g., "01" -> "01", "02", etc.)
-                if (format.length > 1 && format.match(/^0+1$/)) {
-                    const width = format.length;
-                    result = number.toString().padStart(width, '0');
-                }
-                break;
-            case 'a':
-                // Lowercase alphabetic: a, b, c, ..., z, aa, ab, ...
-                result = this.numberToAlpha(number, false);
-                break;
-            case 'A':
-                // Uppercase alphabetic: A, B, C, ..., Z, AA, AB, ...
-                result = this.numberToAlpha(number, true);
-                break;
-            case 'i':
-                // Lowercase Roman numerals
-                result = this.numberToRoman(number).toLowerCase();
-                break;
-            case 'I':
-                // Uppercase Roman numerals
-                result = this.numberToRoman(number);
-                break;
-            default:
-                result = number.toString();
-        }
-
-        // Apply grouping if specified
-        if (groupingSeparator && groupingSize) {
-            const size = parseInt(groupingSize, 10);
-            if (size > 0 && !isNaN(size)) {
-                result = this.applyGrouping(result, groupingSeparator, size);
-            }
-        }
-
-        return result;
-    }
-
-    /**
-     * Converts a number to alphabetic representation.
-     * @param number The number to convert.
-     * @param uppercase Whether to use uppercase letters.
-     * @returns The alphabetic representation.
-     */
-    protected numberToAlpha(number: number, uppercase: boolean): string {
-        if (number <= 0) return '';
-
-        let result = '';
-        while (number > 0) {
-            number--;
-            result = String.fromCharCode((number % 26) + (uppercase ? 65 : 97)) + result;
-            number = Math.floor(number / 26);
-        }
-        return result;
-    }
-
-    /**
-     * Converts a number to Roman numeral representation.
-     * @param number The number to convert.
-     * @returns The Roman numeral string.
-     */
-    protected numberToRoman(number: number): string {
-        if (number <= 0 || number > 3999) return number.toString();
-
-        const romanNumerals: [number, string][] = [
-            [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
-            [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
-            [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']
-        ];
-
-        let result = '';
-        for (const [value, numeral] of romanNumerals) {
-            while (number >= value) {
-                result += numeral;
-                number -= value;
-            }
-        }
-        return result;
-    }
-
-    /**
-     * Applies grouping separators to a numeric string.
-     * @param numStr The numeric string.
-     * @param separator The grouping separator.
-     * @param size The grouping size.
-     * @returns The grouped string.
-     */
-    protected applyGrouping(numStr: string, separator: string, size: number): string {
-        // Only apply to the integer part
-        const parts = numStr.split('.');
-        let intPart = parts[0];
-        const decPart = parts[1];
-
-        // Apply grouping from right to left
-        let result = '';
-        let count = 0;
-        for (let i = intPart.length - 1; i >= 0; i--) {
-            if (count > 0 && count % size === 0) {
-                result = separator + result;
-            }
-            result = intPart[i] + result;
-            count++;
-        }
-
-        return decPart ? result + '.' + decPart : result;
-    }
-
-    /**
      * Orders the current node list in the input context according to the
      * sort order specified by xsl:sort child nodes of the current
      * template node. This happens before the operation specified by the
      * current template node is executed.
-     * @param context The expression context.
+     * @param context The expression context with the nodes to sort.
      * @param template The template node.
-     * @todo case-order is not implemented.
+     * @param outerContext The context of the instruction that has the `xsl:sort` elements.
+     * The attribute value templates of `xsl:sort` are evaluated in it, once for all nodes.
      */
-    protected xsltSort(context: ExprContext, template: XNode) {
-        const sort: any[] = [];
+    protected xsltSort(context: ExprContext, template: XNode, outerContext: ExprContext = context) {
+        const sort: SortKeyDefinition[] = [];
 
         for (const childNode of template.childNodes) {
             if (childNode.nodeType == DOM_ELEMENT_NODE && this.isXsltElement(childNode, 'sort')) {
                 // Without `select`, the sort key is the string-value of the node (XSLT 1.0 §10).
                 const select = xmlGetAttribute(childNode, 'select') || '.';
-                const expression = this.xPath.xPathParseWithFallback(select, undefined, context.xsltVersion);
-                const type = xmlGetAttribute(childNode, 'data-type') || 'text';
-                const order = xmlGetAttribute(childNode, 'order') || 'ascending';
                 sort.push({
-                    expr: expression,
-                    type,
-                    order
+                    expr: this.xPath.xPathParseWithFallback(select, undefined, context.xsltVersion),
+                    type: this.evaluateOptionalAttribute(childNode, 'data-type', outerContext) || 'text',
+                    order: this.evaluateOptionalAttribute(childNode, 'order', outerContext) || 'ascending',
+                    lang: this.evaluateOptionalAttribute(childNode, 'lang', outerContext),
+                    caseOrder: this.evaluateOptionalAttribute(childNode, 'case-order', outerContext)
                 });
             }
         }
 
         this.xPath.xPathSort(context, sort);
+    }
+
+    /**
+     * Evaluates an attribute of an XSLT instruction as an attribute value template.
+     * @param element The XSLT instruction.
+     * @param name The attribute name.
+     * @param context The Expression Context.
+     * @returns The value, or null if the element doesn't have the attribute.
+     */
+    private evaluateOptionalAttribute(element: XNode, name: string, context: ExprContext): string | null {
+        const value = xmlGetAttribute(element, name);
+        return value ? this.xsltAttributeValue(value, context) : null;
     }
 
     private resolveNamespaceUriForPrefix(node: XNode, prefix: string | null): string | null {
@@ -5205,7 +5075,7 @@ export class Xslt {
 
         // Create sort context and apply sorting
         const sortContext = context.clone(items);
-        this.xsltSort(sortContext, template);
+        this.xsltSort(sortContext, template, context);
 
         // Output the sorted items
         const destinationNode = output || this.outputDocument;

@@ -16,9 +16,11 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### Other instructions
 
-- [ ] `xsl:sort`: `case-order` and `lang` are ignored, and `order` and `data-type` are not evaluated as attribute value templates.
-- [ ] `xsl:number`: `letter-value` and non-Latin numbering sequences.
-- [ ] `xsl:fallback` inside an unknown `xsl:*` instruction only runs when the stylesheet version is not 1.0, 2.0 or 3.0. In versions 2.0 and 3.0, the unknown instruction is an error.
+- [ ] `xsl:fallback`:
+  - inside an instruction that is supported, it is an error. It should do nothing;
+  - only the first one of an instruction runs. All of them should;
+  - in forwards-compatible mode, an unknown instruction without it is ignored. It should be an error.
+- [ ] `xsl:version` is ignored in the main stylesheet when it is a simplified one, so it is always processed as version 1.0.
 
 ### XPath 1.0 and source documents
 
