@@ -18,7 +18,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 - [ ] `xsl:sort`: `case-order` and `lang` are ignored, and `order` and `data-type` are not evaluated as attribute value templates.
 - [ ] `xsl:number`: `letter-value` and non-Latin numbering sequences.
-- [ ] Parameters passed with `xsl:with-param` stay visible in templates called further down, as if all were tunnel parameters. A nested template should use its own default instead.
 - [ ] `xsl:fallback` inside an unknown `xsl:*` instruction only runs when the stylesheet version is not 1.0, 2.0 or 3.0. In versions 2.0 and 3.0, the unknown instruction is an error.
 
 ### XPath 1.0 and source documents

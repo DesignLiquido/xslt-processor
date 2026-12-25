@@ -523,6 +523,10 @@ After version 6.2.0:
 - `<xsl:apply-imports/>` uses the built-in templates when no imported template matches. Before, it did nothing.
 - `<xsl:output>` attributes that had no effect are now used: `cdata-section-elements`, `doctype-public`, `doctype-system`, `encoding`, `omit-xml-declaration`, `standalone`, and `indent` without `method`. The XML declaration is only written with `omit-xml-declaration="no"` or `standalone`. The standard says to write it by default, but that would change the output of most stylesheets.
 
+- A template only sees the global variables and the parameters passed to it, as the XSLT standard requires. Before, it also saw the variables and parameters of the templates that called it, which replaced the default values of its own parameters. A template that uses a variable of its caller now fails with `Unresolved variable reference`: pass it with `<xsl:with-param>`, or, in XSLT 2.0, `<xsl:with-param tunnel="yes">`.
+- In XSLT 1.0 stylesheets, the built-in templates don't pass parameters on. In XSLT 2.0 and later, they do.
+- Values of the `parameters` option are for global parameters, and for the parameters of the first template. They no longer replace the default values of the parameters of other templates.
+
 #### Version 2
 
 Until version 2.3.1, use like the example below:
