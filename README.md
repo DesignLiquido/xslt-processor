@@ -121,7 +121,7 @@ const xslt = new Xslt(options);
 - `cData` (`boolean`, default `true`): resolves CDATA elements in the output. Content under CDATA is resolved as text. This overrides `escape` for CDATA content.
 - `escape` (`boolean`, default `true`): replaces symbols like `<`, `>`, `&` and `"` by the corresponding [HTML/XML entities](https://www.tutorialspoint.com/xml/xml_character_entities.htm). Can be overridden by `disable-output-escaping`, that also does the opposite, unescaping `&gt;` and `&lt;` by `<` and `>`, respectively. Ignored by the `text` output method, which always writes characters as they are.
 - `selfClosingTags` (`boolean`, default `true`): Self-closes tags that don't have inner elements, if `true`. For instance, `<test></test>` becomes `<test />`.
-- `outputMethod` (`string`, default `xml`): Specifies the default output method. If `<xsl:output>` is declared in your XSLT file, this will be overridden. Valid values: `xml`, `html`, `text`, `xhtml`, `json`, `adaptive`.
+- `outputMethod` (`string`): Specifies the default output method. Without it, the method is `html` if the document element of the result is `html`, in no namespace, and `xml` otherwise. If `<xsl:output>` is declared in your XSLT file, this will be overridden. Valid values: `xml`, `html`, `text`, `xhtml`, `json`, `adaptive`.
 - `parameters` (`array`, default `[]`): external parameters that you want to use.
     - `name`: the parameter name;
     - `namespaceUri` (optional): the namespace;
@@ -532,6 +532,10 @@ After version 6.2.0:
 - `<xsl:fallback>` in an unknown `xsl:*` instruction also runs in stylesheets with version 2.0 or 3.0. All `<xsl:fallback>` children run, not only the first one, and in an instruction that is supported they do nothing. Before, that was an error.
 - In stylesheets with a version other than 1.0, 2.0 and 3.0, an unknown `xsl:*` instruction without `<xsl:fallback>` is an error. Before, it was ignored. Unknown top-level elements are still ignored.
 - The `xsl:version` attribute of a simplified stylesheet, whose root is a literal result element, is used. Before, these stylesheets were always processed as version 1.0.
+- Without `<xsl:output method="..."/>` and the `outputMethod` option, a result whose document element is `html`, in no namespace, is written with the `html` method, as the XSLT standard requires: `<br>`, not `<br/>`. Use `method="xml"` to keep the output as before.
+- With an `encoding` in `<xsl:output>`, the characters that the encoding doesn't have are written as references, for all encodings that [`TextDecoder`](https://developer.mozilla.org/en-US/docs/Web/API/TextDecoder) knows. Before, only US-ASCII and ISO-8859-1 were supported.
+- The entities and the default attribute values declared in the internal DTD subset of a document are used. A document whose entities expand to more than 10 million characters is rejected.
+- `unparsed-entity-uri()` resolves relative URIs against the location of the document. Give it to the parser, as in `xmlParser.xmlParse(text, 'https://example.com/a.xml')`. For documents loaded with `document()`, it is the URI given to `documentLoader`.
 
 #### Version 2
 

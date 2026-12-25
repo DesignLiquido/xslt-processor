@@ -11,17 +11,11 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### `xsl:output`
 
 - [ ] The XML declaration is only written with `omit-xml-declaration="no"` or `standalone`. The standard says to write it by default.
-- [ ] The default method is always `xml`. It should be `html` when the document element is `html`, in no namespace.
-- [ ] `encoding`: only US-ASCII and ISO-8859-1 are known to lack characters, which are written as references.
-
-### Other instructions
-
-- [ ] In a simplified main stylesheet, XPath expressions don't see the namespace prefixes declared on its root element.
+- [ ] `html` method: an empty element that needs an end tag, such as `<p>` or `<script>`, is written as `<p/>`. It should be `<p></p>`.
 
 ### XPath 1.0 and source documents
 
-- [ ] Only the internal DTD subset is read, for `id()` and `unparsed-entity-uri()`. Its default attribute values and the entities it declares, such as `&name;`, are not used.
-- [ ] `unparsed-entity-uri()` gives the URI as it is written, not resolved against the location of the document.
+- [ ] Only the internal DTD subset is read. External subsets, external entities and parameter entities are not used.
 
 ## XSLT 2.0
 

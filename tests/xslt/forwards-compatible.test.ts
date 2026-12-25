@@ -350,6 +350,17 @@ describe('Forwards-Compatible Processing (XSLT 1.0 Section 2.5)', () => {
             await assert.rejects(async () => await run('1.0', unknown), /Unknown XSLT instruction/);
         });
 
+        it('should see the namespace prefixes of the root element in XPath expressions', async () => {
+            const result = await xsltClass.xsltProcess(
+                xmlParser.xmlParse('<z:r xmlns:z="urn:q">ok</z:r>'),
+                xmlParser.xmlParse(
+                    '<o xsl:version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:q="urn:q">' +
+                    '<xsl:value-of select="q:r"/></o>'
+                )
+            );
+            assert.equal(result, '<o xmlns:q="urn:q">ok</o>');
+        });
+
         it('should throw error for invalid version', async () => {
             await assert.rejects(async () => await run('abc', ''), /XSLT version not defined or invalid/);
         });

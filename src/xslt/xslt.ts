@@ -174,6 +174,8 @@ export class Xslt {
 
     outputDocument: XDocument;
     outputMethod: 'xml' | 'html' | 'text' | 'name' | 'xhtml' | 'json' | 'adaptive';
+    /** Whether neither `xsl:output` nor the options have the output method. */
+    private isDefaultOutputMethod: boolean;
     outputVersion: string;
     outputIndent: boolean;
     itemSeparator: string;
@@ -376,6 +378,7 @@ export class Xslt {
         }
 
         // Handle adaptive output format
+        this.outputMethod = this.resolveOutputMethod(outputDocument);
         let outputMethod = this.outputMethod;
         if (this.outputMethod === 'adaptive') {
             outputMethod = detectAdaptiveOutputFormat(outputDocument);
@@ -439,6 +442,7 @@ export class Xslt {
             if (version !== null) {
                 this.setStylesheetVersion(version, expressionContext);
             }
+            this.registerNamespaces([root], expressionContext);
         }
 
         await this.xsltProcessContext(expressionContext, stylesheet, this.outputDocument);
@@ -1419,10 +1423,33 @@ export class Xslt {
     /** Sets the output properties to their values when there is no `xsl:output`. */
     private resetOutputProperties() {
         this.outputMethod = this.options.outputMethod || 'xml';
+        this.isDefaultOutputMethod = !this.options.outputMethod;
         this.outputVersion = '';
         this.outputIndent = false;
         this.itemSeparator = '';
         this.outputProperties = {};
+    }
+
+    /**
+     * Finds the output method of a result. When none was asked for, it is `html` if the
+     * document element is `html`, in no namespace and in any case, and only whitespace
+     * comes before it. Otherwise it is `xml` (XSLT 1.0 section 16).
+     * @param result The result.
+     */
+    private resolveOutputMethod(result: XDocument): typeof this.outputMethod {
+        if (!this.isDefaultOutputMethod) {
+            return this.outputMethod;
+        }
+
+        const first = [...result.childNodes]
+            .sort((a, b) => a.siblingPosition - b.siblingPosition)
+            .find((node) => node.nodeType === DOM_ELEMENT_NODE ||
+                ((node.nodeType === DOM_TEXT_NODE || node.nodeType === DOM_CDATA_SECTION_NODE) &&
+                    /[^\t\n\r ]/.test(node.nodeValue)));
+        const isHtml = first?.nodeType === DOM_ELEMENT_NODE &&
+            first.nodeName?.toLowerCase() === 'html' &&
+            !first.getNamespaceNodes().find((node) => node.nodeName === '')?.nodeValue;
+        return isHtml ? 'html' : 'xml';
     }
 
     /** Whether the value of a yes-or-no attribute is yes. XSLT 3.0 also accepts `true` and `1`. */
@@ -1440,6 +1467,7 @@ export class Xslt {
         const method = xmlGetAttribute(template, 'method');
         if (method) {
             this.outputMethod = method as typeof this.outputMethod;
+            this.isDefaultOutputMethod = false;
         }
         this.outputVersion = xmlGetAttribute(template, 'version') ?? this.outputVersion;
         this.itemSeparator = xmlGetAttribute(template, 'item-separator') ?? this.itemSeparator;
@@ -4981,7 +5009,6 @@ export class Xslt {
      */
     protected async xsltResultDocument(context: ExprContext, template: XNode): Promise<void> {
         const hrefExpr = xmlGetAttribute(template, 'href') || '';
-        const methodAttr = xmlGetAttribute(template, 'method') || this.outputMethod || 'xml';
         const indentAttr = xmlGetAttribute(template, 'indent');
         const indent = indentAttr ? this.isYes(indentAttr) : this.outputIndent;
 
@@ -5002,6 +5029,8 @@ export class Xslt {
 
         // Process children into the new document
         await this.xsltChildNodes(context, template, resultDocument);
+
+        const methodAttr = xmlGetAttribute(template, 'method') || this.resolveOutputMethod(resultDocument);
 
         // Serialize the result document
         const serialized = xmlTransformedText(resultDocument, {
@@ -5673,9 +5702,18 @@ export class Xslt {
      * @param context The expression context, with the namespaces of the main stylesheet.
      */
     private registerModuleNamespaces(tree: StylesheetTree, context: ExprContext) {
-        const attributes = [...tree.levels]
-            .reverse()
-            .reduce((roots: XNode[], level) => roots.concat(level.roots), [])
+        this.registerNamespaces(
+            [...tree.levels].reverse().reduce((roots: XNode[], level) => roots.concat(level.roots), []),
+            context
+        );
+    }
+
+    /**
+     * Makes the namespace prefixes declared on some elements available to XPath
+     * expressions, unless they already are.
+     */
+    private registerNamespaces(elements: XNode[], context: ExprContext) {
+        const attributes = elements
             .reduce((all: XNode[], root) => all.concat(root.childNodes), [])
             .filter((node) => node.nodeType === DOM_ATTRIBUTE_NODE && node.prefix === 'xmlns');
         for (const attribute of attributes) {

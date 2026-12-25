@@ -25,7 +25,7 @@ export type XmlOutputOptions = {
     standalone?: 'yes' | 'no';
     /**
      * The encoding to declare. The output is a string, so it is not encoded. Text and
-     * attribute characters that US-ASCII or ISO-8859-1 don't have are written as references.
+     * attribute characters that the encoding doesn't have are written as references.
      */
     encoding?: string;
     /** The media type, for the `meta` element of the `html` output method. */
