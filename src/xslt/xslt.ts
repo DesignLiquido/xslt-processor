@@ -100,7 +100,7 @@ interface StylesheetTree {
     /** Stylesheet levels, from the lowest to the highest import precedence. */
     levels: StylesheetLevel[];
     /** The `xsl:decimal-format` declarations with a name, by expanded name. */
-    decimalFormats: Map<string, XsltDecimalFormatSettings>;
+    decimalFormats?: Map<string, XsltDecimalFormatSettings>;
 }
 
 /**
@@ -1454,7 +1454,7 @@ export class Xslt {
      * @returns The format, or `undefined`, with a warning, if it can't be told which one it is.
      */
     private findNamedDecimalFormat(node: XNode, name: string): XsltDecimalFormatSettings | undefined {
-        const settings = this.getStylesheetTree(node)?.decimalFormats.get(this.expandDecimalFormatName(node, name));
+        const settings = this.getStylesheetTree(node)?.decimalFormats?.get(this.expandDecimalFormatName(node, name));
         if (settings) {
             return settings;
         }
@@ -2229,7 +2229,7 @@ export class Xslt {
      * @returns The stylesheet tree.
      */
     private async loadStylesheetTree(root: XNode): Promise<StylesheetTree> {
-        const tree: StylesheetTree = { levels: [], decimalFormats: new Map() };
+        const tree: StylesheetTree = { levels: [] };
         await this.loadStylesheetLevel(root, tree, [], new Map());
 
         // Levels are added to the tree after the ones they import, so their
@@ -4321,6 +4321,7 @@ export class Xslt {
         // Any other declaration, such as a key, may use a decimal format declared after it.
         const isDecimalFormat = (node: XNode) => node.nodeType === DOM_ELEMENT_NODE &&
             this.isXsltElement(node, 'decimal-format');
+        tree.decimalFormats = new Map();
         for (const level of tree.levels) {
             for (const child of level.declarations.filter(isDecimalFormat)) {
                 this.xsltDecimalFormat(contextClone, child);
