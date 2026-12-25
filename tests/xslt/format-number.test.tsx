@@ -168,7 +168,78 @@ describe('format-number', () => {
                 )),
                 '<o>1,5|1!5|1_5</o>'
             );
-            await assert.rejects(run(formats + main(`format-number(1.5, '0.0', 'f')`)), /no <xsl:decimal-format> named "f"/);
+        });
+
+        it('is available to keys declared before it, also in an imported stylesheet', async () => {
+            const key = (name: string) => `<xsl:key name="${name}" match="item" use="format-number(1.5, '0,00', 'eu')"/>`;
+            assert.equal(
+                await run(
+                    '<xsl:import href="key.xsl"/>' + key('k') + eu +
+                    main(`count(key('k', '1,50'))`, `count(key('imported', '1,50'))`),
+                    { 'key.xsl': key('imported') }
+                ),
+                '<o>2|2</o>'
+            );
+        });
+
+        it('uses the declaration with the highest import precedence', async () => {
+            const files = { 'imported.xsl': '<xsl:decimal-format name="eu" decimal-separator="!"/>' };
+            assert.equal(await run('<xsl:import href="imported.xsl"/>' + eu + main(euCall), files), '<o>1.234,50</o>');
+        });
+
+        it('finds prefixes declared below the root of the stylesheet', async () => {
+            const format = '<xsl:decimal-format name="a:f" decimal-separator=","/>';
+            assert.equal(
+                await run(format + `<xsl:template match="/" xmlns:t="urn:a"><xsl:value-of select="format-number(1.5, '0,0', 't:f')"/>|` +
+                    `<xsl:value-of xmlns:v="urn:a" select="format-number(1.5, '0,0', 'v:f')"/></xsl:template>`),
+                '1,5|1,5'
+            );
+        });
+
+        it('finds a prefix that has another namespace in an imported stylesheet', async () => {
+            const imported = `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:a="urn:other" xmlns:fn="urn:fn">
+                <xsl:decimal-format name="a:f" decimal-separator="!"/>
+                <xsl:template name="imported"><xsl:value-of select="format-number(1.5, '0!0', 'a:f')"/></xsl:template>
+                <xsl:function name="fn:format"><xsl:sequence select="format-number(2.5, '0!0', 'a:f')"/></xsl:function>
+            </xsl:stylesheet>`;
+            const xmlParser = new XmlParser();
+            const xslt = new Xslt({ fetchFunction: async () => imported });
+            const stylesheet = `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:a="urn:a" xmlns:fn="urn:fn">
+                <xsl:import href="imported.xsl"/>
+                <xsl:decimal-format name="a:f" decimal-separator=","/>
+                <xsl:template match="/"><xsl:value-of select="format-number(1.5, '0,0', 'a:f')"/>|<xsl:call-template name="imported"/>|<xsl:value-of select="fn:format()"/></xsl:template>
+            </xsl:stylesheet>`;
+            assert.equal(await xslt.xsltProcess(xmlParser.xmlParse('<r/>'), xmlParser.xmlParse(stylesheet)), '1,5|1!5|2!5');
+        });
+
+        it('finds the formats of a used package from its templates', async () => {
+            const xmlParser = new XmlParser();
+            const xslt = new Xslt();
+            const pkg = (name: string, content: string) => xmlParser.xmlParse(
+                `<xsl:package version="3.0" name="${name}" package-version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</xsl:package>`
+            );
+            xslt.setPackageLoader(async () => pkg('library', eu +
+                '<xsl:expose component="template" names="*" visibility="public"/>' +
+                `<xsl:template match="item" name="item"><xsl:value-of select="${euCall}"/></xsl:template>`
+            ));
+            const main = pkg('main', '<xsl:use-package name="library" package-version="1.0"><xsl:accept component="template" names="*" visibility="public"/></xsl:use-package>' +
+                '<xsl:template match="/"><o><xsl:apply-templates select="root/item"/></o></xsl:template>');
+            assert.equal(await xslt.xsltProcess(xmlParser.xmlParse('<root><item/></root>'), main), '<o>1.234,50</o>');
+        });
+
+        it('uses the default format, with a warning, when the prefix cannot be resolved', async () => {
+            const xmlParser = new XmlParser();
+            const xslt = new Xslt();
+            const warnings: string[] = [];
+            xslt.warningsCallback = (message) => warnings.push(message);
+            const stylesheet = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:a="urn:a">
+                <xsl:decimal-format name="a:f" decimal-separator=","/>
+                <xsl:template match="/"><xsl:choose>
+                    <xsl:when xmlns:w="urn:a" test="format-number(1.5, '0.0', 'w:f') = '1.5'">default</xsl:when>
+                </xsl:choose></xsl:template>
+            </xsl:stylesheet>`;
+            assert.equal(await xslt.xsltProcess(xmlParser.xmlParse('<r/>'), xmlParser.xmlParse(stylesheet)), 'default');
+            assert.deepEqual(warnings, ['XSLT Warning: format-number() uses the default format: "w:f" was not found.']);
         });
 
         it('rejects a name that is not declared', async () => {

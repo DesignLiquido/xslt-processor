@@ -124,10 +124,10 @@ export class ExprContext {
     decimalFormatSettings: XsltDecimalFormatSettings;
 
     /**
-     * The `xsl:decimal-format` declarations with a name, by expanded name (`{uri}local`,
-     * or just `local` without a prefix). Shared by the contexts of a transformation.
+     * Finds the `xsl:decimal-format` with a name, as seen from the instruction being processed.
+     * Gives `undefined` if the default format should be used instead.
      */
-    namedDecimalFormats: Map<string, XsltDecimalFormatSettings>;
+    findNamedDecimalFormat?: (name: string) => XsltDecimalFormatSettings | undefined;
 
     inApplyTemplates: boolean;
     baseTemplateMatched: boolean;
@@ -216,7 +216,7 @@ export class ExprContext {
         this.warningsCallback = opt_warningsCallback ?? opt_parent?.warningsCallback;
 
         this.decimalFormatSettings = opt_decimalFormatSettings || { ...DEFAULT_DECIMAL_FORMAT };
-        this.namedDecimalFormats = opt_parent?.namedDecimalFormats ?? new Map();
+        this.findNamedDecimalFormat = opt_parent?.findNamedDecimalFormat;
 
         if (opt_parent) {
             this.root = opt_parent.root;

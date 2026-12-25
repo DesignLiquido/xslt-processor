@@ -99,6 +99,8 @@ interface StylesheetLevel {
 interface StylesheetTree {
     /** Stylesheet levels, from the lowest to the highest import precedence. */
     levels: StylesheetLevel[];
+    /** The `xsl:decimal-format` declarations with a name, by expanded name. */
+    decimalFormats: Map<string, XsltDecimalFormatSettings>;
 }
 
 /**
@@ -238,6 +240,11 @@ export class Xslt {
      * An instruction finds the declarations visible to it from its own document.
      */
     private stylesheetTrees: WeakMap<XNode, StylesheetTree> = new WeakMap();
+
+    /**
+     * The local names of all the decimal formats declared so far, in any stylesheet or package.
+     */
+    private decimalFormatNames: Set<string> = new Set();
 
     /**
      * The stylesheet level each template was declared in, which gives its import precedence.
@@ -432,6 +439,7 @@ export class Xslt {
         if (!context.warningsCallback) {
             context.warningsCallback = this.warningsCallback;
         }
+        context.findNamedDecimalFormat = (name) => this.findNamedDecimalFormat(template, name);
         if (!this.isXsltElement(template)) {
             // Check if this is an unsupported extension element
             if (
@@ -1406,19 +1414,15 @@ export class Xslt {
         const digit = xmlGetAttribute(template, 'digit');
         const patternSeparator = xmlGetAttribute(template, 'pattern-separator');
 
-        let expandedName = name;
-        if (name?.includes(':')) {
-            const [prefix, localName] = name.split(':');
-            const namespaceUri = this.resolveNamespaceUriForPrefix(template, prefix);
-            if (!namespaceUri) {
-                throw new Error(`<${template.nodeName}>: the prefix of "${name}" is not declared.`);
-            }
-            expandedName = `{${namespaceUri}}${localName}`;
+        const expandedName = name && this.expandDecimalFormatName(template, name);
+        if (name && !expandedName) {
+            throw new Error(`<${template.nodeName}>: the prefix of "${name}" is not declared.`);
         }
+        const namedFormats = this.getStylesheetTree(template)?.decimalFormats;
 
         // A named format doesn't take anything from the default one (XSLT 1.0 section 12.3).
         const inherited = name
-            ? context.namedDecimalFormats.get(expandedName) ?? DEFAULT_DECIMAL_FORMAT
+            ? namedFormats?.get(expandedName) ?? DEFAULT_DECIMAL_FORMAT
             : this.decimalFormatSettings;
         const settings: XsltDecimalFormatSettings = {
             name,
@@ -1435,11 +1439,48 @@ export class Xslt {
         };
 
         if (name) {
-            context.namedDecimalFormats.set(expandedName, settings);
+            namedFormats?.set(expandedName, settings);
+            this.decimalFormatNames.add(name.split(':').pop());
             return;
         }
         this.decimalFormatSettings = settings;
         context.decimalFormatSettings = this.decimalFormatSettings;
+    }
+
+    /**
+     * Finds the decimal format selected by the third argument of `format-number()`.
+     * @param node The instruction with the expression.
+     * @param name The name, as written in the expression.
+     * @returns The format, or `undefined`, with a warning, if it can't be told which one it is.
+     */
+    private findNamedDecimalFormat(node: XNode, name: string): XsltDecimalFormatSettings | undefined {
+        const settings = this.getStylesheetTree(node)?.decimalFormats.get(this.expandDecimalFormatName(node, name));
+        if (settings) {
+            return settings;
+        }
+
+        // Some expressions, such as match patterns, are not evaluated from the element they are
+        // written in, so a format with the same local name may be the right one.
+        if (!this.decimalFormatNames.has(name.split(':').pop())) {
+            throw new Error(`format-number(): there is no <xsl:decimal-format> named "${name}".`);
+        }
+        this.warningsCallback(`XSLT Warning: format-number() uses the default format: "${name}" was not found.`);
+        return undefined;
+    }
+
+    /**
+     * Expands the name of a decimal format to `{uri}local`, or just `local` without a prefix.
+     * @param node The node with the namespaces in scope.
+     * @param name The name.
+     * @returns The expanded name, or `null` if the prefix is not declared.
+     */
+    private expandDecimalFormatName(node: XNode, name: string): string | null {
+        if (!name.includes(':')) {
+            return name;
+        }
+        const [prefix, localName] = name.split(':');
+        const namespaceUri = this.resolveNamespaceUriForPrefix(node, prefix);
+        return namespaceUri ? `{${namespaceUri}}${localName}` : null;
     }
 
     /**
@@ -2188,7 +2229,7 @@ export class Xslt {
      * @returns The stylesheet tree.
      */
     private async loadStylesheetTree(root: XNode): Promise<StylesheetTree> {
-        const tree: StylesheetTree = { levels: [] };
+        const tree: StylesheetTree = { levels: [], decimalFormats: new Map() };
         await this.loadStylesheetLevel(root, tree, [], new Map());
 
         // Levels are added to the tree after the ones they import, so their
@@ -4277,9 +4318,18 @@ export class Xslt {
             );
         });
 
+        // Any other declaration, such as a key, may use a decimal format declared after it.
+        const isDecimalFormat = (node: XNode) => node.nodeType === DOM_ELEMENT_NODE &&
+            this.isXsltElement(node, 'decimal-format');
+        for (const level of tree.levels) {
+            for (const child of level.declarations.filter(isDecimalFormat)) {
+                this.xsltDecimalFormat(contextClone, child);
+            }
+        }
+
         for (const level of tree.levels) {
             for (const child of level.declarations) {
-                const isCollected = isGlobalVariable(child) || (
+                const isCollected = isGlobalVariable(child) || isDecimalFormat(child) || (
                     child.nodeType === DOM_ELEMENT_NODE &&
                     (this.isXsltElement(child, 'template') || this.isXsltElement(child, 'function'))
                 );
@@ -4864,6 +4914,7 @@ export class Xslt {
         const functionContext = context.clone();
         // Create a new variables object to avoid modifying parent scope
         functionContext.variables = { ...context.variables };
+        functionContext.findNamedDecimalFormat = (name) => this.findNamedDecimalFormat(functionDef, name);
 
         // Get xsl:param children to bind arguments
         const params: XNode[] = [];

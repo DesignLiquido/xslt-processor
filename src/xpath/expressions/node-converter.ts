@@ -592,7 +592,7 @@ export class NodeConverter {
 
     /**
      * Finds the decimal format named by the third argument of format-number().
-     * Without a name, it is the default one. An unknown name is an error (XSLT 1.0 §12.3).
+     * Without a name, it is the default one.
      */
     private findDecimalFormat(exprContext: ExprContext, decimalFormatName?: any): XsltDecimalFormatSettings {
         // XSLT 3.0 also accepts an empty sequence for the default format.
@@ -601,18 +601,8 @@ export class NodeConverter {
             return exprContext.decimalFormatSettings;
         }
 
-        const name = this.toXPathString(decimalFormatName);
-        let expandedName = name;
-        if (name.includes(':')) {
-            const [prefix, localName] = name.split(':');
-            expandedName = `{${exprContext.knownNamespaces[prefix] ?? ''}}${localName}`;
-        }
-
-        const settings = exprContext.namedDecimalFormats.get(expandedName);
-        if (!settings) {
-            throw new Error(`format-number(): there is no <xsl:decimal-format> named "${name}".`);
-        }
-        return settings;
+        return exprContext.findNamedDecimalFormat?.(this.toXPathString(decimalFormatName))
+            ?? exprContext.decimalFormatSettings;
     }
 
     /**
