@@ -537,6 +537,8 @@ After version 6.2.0:
 - With an `encoding` in `<xsl:output>`, the characters that the encoding doesn't have are written as references, for all encodings that [`TextDecoder`](https://developer.mozilla.org/en-US/docs/Web/API/TextDecoder) knows. Before, only US-ASCII and ISO-8859-1 were supported.
 - The entities and the default attribute values declared in the internal DTD subset of a document are used. A document whose entities expand to more than 10 million characters is rejected.
 - `unparsed-entity-uri()` resolves relative URIs against the location of the document. Give it to the parser, as in `xmlParser.xmlParse(text, 'https://example.com/a.xml')`. For documents loaded with `document()`, it is the URI given to `documentLoader`.
+- In a template with `mode="#all"`, `<xsl:apply-imports/>` keeps the current mode. Before, it only found templates that also have `mode="#all"`.
+- `<xsl:next-match>` is supported, so its `<xsl:fallback>` no longer runs.
 
 #### Version 2
 
