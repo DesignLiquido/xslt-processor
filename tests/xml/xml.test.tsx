@@ -38,4 +38,22 @@ describe('General XML', () => {
 
         assert.equal(outXmlString, '<note><to>Tove</to><from>Jani</from></note>');
     });
+
+    it('reads the DOCTYPE declaration, which is not a node', () => {
+        const xmlDocument = new XmlParser().xmlParse(`<!DOCTYPE note PUBLIC "-//X//Note" 'note.dtd' [
+            <!-- <!ENTITY no SYSTEM "no.gif" NDATA gif> -->
+            <!ATTLIST to code ID #IMPLIED>
+            <!NOTATION gif SYSTEM "gif">
+            <!ENTITY text "]>">
+            <!ENTITY logo SYSTEM "logo.gif" NDATA gif>
+        ]><note/>`);
+
+        const doctype = xmlDocument.doctype;
+        assert.equal(doctype.name, 'note');
+        assert.equal(doctype.publicId, '-//X//Note');
+        assert.equal(doctype.systemId, 'note.dtd');
+        assert.deepEqual(Array.from(doctype.idAttributes), [['to', 'code']]);
+        assert.deepEqual(Array.from(doctype.unparsedEntities), [['logo', 'logo.gif']]);
+        assert.deepEqual(xmlDocument.childNodes.map((n) => n.nodeName), ['note']);
+    });
 });

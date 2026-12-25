@@ -76,7 +76,8 @@ export class ExprContext {
 
     /**
      * Unparsed entity URIs for the unparsed-entity-uri() function.
-     * Maps entity names to their URIs (from DTD declarations).
+     * Maps entity names to their URIs. They take precedence over the ones declared in the
+     * internal DTD subset of the source document.
      */
     unparsedEntities?: { [name: string]: string };
 
@@ -95,6 +96,12 @@ export class ExprContext {
     ignoreAttributesWithoutValue: any;
     returnOnFirstMatch: any;
     ignoreNonElementNodesForNTA: any;
+
+    /**
+     * The elements with a unique ID, by the root of their tree, for the id() function.
+     * Filled when needed, and shared by the contexts of a transformation.
+     */
+    idIndexes: WeakMap<XNode, Map<string, XNode>>;
 
     parent: ExprContext | null;
     root: XNode;
@@ -171,6 +178,7 @@ export class ExprContext {
 
         this.variables = opt_variables || {};
         this.keys = opt_parent?.keys || {};
+        this.idIndexes = opt_parent?.idIndexes ?? new WeakMap();
         this.knownNamespaces = opt_knownNamespaces || {};
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
         this.documentLoader = opt_parent?.documentLoader;

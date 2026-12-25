@@ -34,6 +34,7 @@ import {
     DOM_DOCUMENT_FRAGMENT_NODE,
     DOM_DOCUMENT_NODE,
     DOM_ELEMENT_NODE,
+    DOM_NAMESPACE_NODE,
     DOM_PROCESSING_INSTRUCTION_NODE,
     DOM_TEXT_NODE
 } from '../constants';
@@ -994,6 +995,9 @@ export class Xslt {
                     this.xPath,
                     this.warningsCallback
                 );
+                if (childSelection.hasConflict) {
+                    emitConflictWarning(childSelection, childNode, this.warningsCallback);
+                }
                 if (childSelection.selectedTemplate) {
                     const childMatchPattern = xmlGetAttribute(childSelection.selectedTemplate, 'match');
                     const childModeAttr = xmlGetAttribute(childSelection.selectedTemplate, 'mode');
@@ -1296,6 +1300,14 @@ export class Xslt {
                 if (!this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.namespaceUri)) {
                     domSetAttribute(destination, nsAttr, source.namespaceUri);
                 }
+            }
+        } else if (source.nodeType === DOM_NAMESPACE_NODE && destination.nodeType === DOM_ELEMENT_NODE) {
+            const nsAttr = source.nodeName ? `xmlns:${source.nodeName}` : 'xmlns';
+            // `xml` needs no declaration, and a default namespace would change
+            // the name of an element that has no prefix.
+            const isAllowed = source.nodeName ? source.nodeName !== 'xml' : destination.nodeName.includes(':');
+            if (isAllowed && !this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.nodeValue)) {
+                domSetAttribute(destination, nsAttr, source.nodeValue);
             }
         }
 
@@ -4271,16 +4283,19 @@ export class Xslt {
         if (tree.levels.some((level) => level.templates.length > 0)) {
             const expandedTemplates = this.collectTemplates(template, null);
 
-            // Find all (template, matchedNodes) pairs by testing each template's pattern
-            const matchCandidates: { priority: TemplatePriorityInterface; matchedNodes: XNode[] }[] = [];
+            // The transformation starts by processing the document node. Only templates that match
+            // it are candidates here, such as `match="/"`. Templates for its children, including
+            // `match="node()"`, are selected for each child by the built-in template below.
+            const rootNode = context.nodeList[context.position];
+            const matchCandidates: { priority: TemplatePriorityInterface }[] = [];
 
             for (const t of expandedTemplates) {
                 try {
                     // For initial template selection, evaluate patterns from document root
                     // without axis override to ensure consistent matching for all patterns
                     const matchedNodes = this.xsltMatch(t.matchPattern, contextClone);
-                    if (matchedNodes.length > 0) {
-                        matchCandidates.push({ priority: t, matchedNodes });
+                    if (matchedNodes.includes(rootNode)) {
+                        matchCandidates.push({ priority: t });
                     }
                 } catch (e) {
                     // If pattern parsing fails, skip this template
@@ -4300,8 +4315,7 @@ export class Xslt {
                     return b.priority.documentOrder - a.priority.documentOrder;
                 });
 
-                // The "/" pattern is the document entry point and should be preferred
-                const winner = matchCandidates.find(c => c.priority.matchPattern === '/') ?? matchCandidates[0];
+                const winner = matchCandidates[0];
 
                 // Detect conflicts
                 const conflicts = matchCandidates.filter(t => t.priority.importPrecedence === winner.priority.importPrecedence &&
@@ -4322,7 +4336,7 @@ export class Xslt {
                 // Execute ONLY the selected template
                 this.firstTemplateRan = true;
                 contextClone.baseTemplateMatched = true;
-                const templateContext = contextClone.clone(winner.matchedNodes, 0);
+                const templateContext = contextClone.clone([rootNode], 0);
 
                 // Track this template execution for apply-imports
                 const matchPattern = xmlGetAttribute(winner.priority.template, 'match');
@@ -4340,9 +4354,8 @@ export class Xslt {
             } else {
                 // No template matched the root context.
                 // Apply the built-in template: recursively process descendants at any depth.
-                const rootNode = context.nodeList[context.position];
                 if (rootNode) {
-                    await this.applyBuiltInTemplate(rootNode, expandedTemplates, null, context, output);
+                    await this.applyBuiltInTemplate(rootNode, expandedTemplates, null, contextClone, output);
                 }
             }
         }

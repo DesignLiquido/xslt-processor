@@ -103,4 +103,99 @@ describe('XPath 1.0 core', () => {
             expect(await valueOf("lang('e')", 'r/i')).toBe('false');
         });
     });
+
+    /** Like `valueOf`, for a given document. */
+    const valueIn = async (document: string, expression: string, version = '1.0') => {
+        const xmlParser = new XmlParser();
+        const stylesheet = xmlParser.xmlParse(`<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+            <xsl:output method="text"/>
+            <xsl:template match="/"><xsl:value-of select="${expression}"/></xsl:template>
+        </xsl:stylesheet>`);
+        return new Xslt().xsltProcess(xmlParser.xmlParse(document), stylesheet);
+    };
+
+    describe('id()', () => {
+        const document = `<!DOCTYPE r [
+            <!-- it's not the end: ]> -->
+            <!ATTLIST i kind CDATA "x>y" code ID #REQUIRED>
+            <!ATTLIST j code CDATA #IMPLIED>
+        ]>
+        <r><i code="a">1</i><i code="b">2</i><i code="b">3</i><j code="c">4</j><ref>b a</ref><ref>zz</ref></r>`;
+
+        it.each([
+            ["id('a')", '1'],
+            // The first element with a repeated ID has it.
+            ["id('b')", '2'],
+            ["id('b')/@code", 'b'],
+            // The result is in document order, without duplicates.
+            ["id('b a a')", '1'],
+            ["count(id(' b  a a '))", '2'],
+            ['count(id(/r/ref))', '2'],
+            ["count(id('nope'))", '0'],
+            // `code` is not an ID in `j`.
+            ["count(id('c'))", '0'],
+            ["count(/r/i[. = id('a')])", '1'],
+        ])('%s', async (expression, expected) => {
+            expect(await valueIn(document, expression)).toBe(expected);
+        });
+
+        it('finds xml:id without a DTD, but not a plain id attribute', async () => {
+            expect(await valueIn('<r><i xml:id="a">1</i><i id="b">2</i></r>', "id('a b')")).toBe('1');
+            expect(await valueIn('<r><i id="b">2</i></r>', "count(id('b'))")).toBe('0');
+        });
+
+        it('finds the id attribute in HTML', async () => {
+            const html = '<!DOCTYPE html><html><body><p id="x">text</p></body></html>';
+            expect(await valueIn(html, "id('x')")).toBe('text');
+        });
+
+        it('searches the document of the second argument in XPath 2.0', async () => {
+            expect(await valueIn('<r><i xml:id="a">1</i></r>', "id('a', /r)", '2.0')).toBe('1');
+        });
+    });
+
+    describe('namespace axis', () => {
+        const document = '<r xmlns="urn:d" xmlns:q="urn:q"><e xmlns="" xmlns:z="urn:z" a="1"/><q:f/></r>';
+
+        it.each([
+            ['/*/namespace::q', 'urn:q'],
+            ["/*/namespace::*[name() = '']", 'urn:d'],
+            // `xml` is always in scope.
+            ['count(/*/namespace::*)', '3'],
+            // `xmlns=""` cancels the default namespace.
+            ['count(//e/namespace::*)', '3'],
+            ["count(//e/namespace::*[name() = ''])", '0'],
+            ["count(/*/namespace::*[. = 'urn:q'])", '1'],
+            ['count(//e/@a/namespace::*)', '0'],
+            ['local-name(/*/namespace::q)', 'q'],
+            ['namespace-uri(/*/namespace::q)', ''],
+            ['local-name(/*/namespace::q/..)', 'r'],
+            // The nodes keep their identity.
+            ['count(/*/namespace::q | /*/namespace::q)', '1'],
+            ['generate-id(/*/namespace::q) = generate-id(/*/namespace::q)', 'true'],
+        ])('%s', async (expression, expected) => {
+            expect(await valueIn(document, expression)).toBe(expected);
+        });
+
+        it('puts namespace nodes before attributes and children', async () => {
+            expect(await valueIn('<r xmlns:q="urn:q" a="1"><i/></r>', 'name((/r/i | /r/@a | /r/namespace::q)[1])')).toBe('q');
+        });
+    });
+
+    describe('comparisons', () => {
+        it('uses the value of comments and processing instructions', async () => {
+            const document = '<r><!--c--><?p d?></r>';
+            expect(await valueIn(document, "count(/r/comment()[. = 'c'])")).toBe('1');
+            expect(await valueIn(document, "count(/r/processing-instruction()[. = 'd'])")).toBe('1');
+        });
+    });
+
+    describe('name functions', () => {
+        it.each(['name(nope)', 'local-name(nope)', 'namespace-uri(nope)'])(
+            '%s is empty for an empty node-set',
+            async (expression) => {
+                expect(await valueOf(expression, 'r')).toBe('');
+            }
+        );
+    });
 });

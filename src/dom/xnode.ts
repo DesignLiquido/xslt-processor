@@ -1,4 +1,4 @@
-import { DOM_ATTRIBUTE_NODE, DOM_ELEMENT_NODE } from '../constants';
+import { DOM_ATTRIBUTE_NODE, DOM_ELEMENT_NODE, DOM_NAMESPACE_NODE } from '../constants';
 
 // operate on native DOM nodes.
 /**
@@ -29,6 +29,8 @@ export class XNode {
     visited: boolean;
     escape: boolean;
     fromXslText: boolean;
+
+    private namespaceNodes?: Map<string, XNode>;
 
     static _unusedXNodes: any[] = [];
 
@@ -64,6 +66,7 @@ export class XNode {
         this.nextSibling = null;
         this.previousSibling = null;
         this.parentNode = null;
+        this.namespaceNodes = undefined;
     }
 
     protected qualifiedNameToParts(name: string) {
@@ -405,6 +408,59 @@ export class XNode {
         }
 
         this.childNodes = newChildNodes;
+    }
+
+    /**
+     * Returns the namespace nodes of an element (XPath 1.0 section 5.4): one for each
+     * namespace in scope. The name of a namespace node is the prefix, which is empty for
+     * the default namespace, and its value is the URI.
+     *
+     * The same nodes are returned each time, unless a declaration changes.
+     */
+    getNamespaceNodes(): XNode[] {
+        if (this.nodeType !== DOM_ELEMENT_NODE) {
+            return [];
+        }
+
+        const inScope = new Map<string, string>([['xml', 'http://www.w3.org/XML/1998/namespace']]);
+        const declare = (prefix: string, uri: string) => {
+            if (!inScope.has(prefix)) {
+                inScope.set(prefix, uri);
+            }
+        };
+        for (let node: XNode = this; node; node = node.parentNode) {
+            const attributes = node.childNodes.filter((n) => n.nodeType === DOM_ATTRIBUTE_NODE);
+            for (const attribute of attributes) {
+                if (attribute.nodeName === 'xmlns') {
+                    declare('', attribute.nodeValue);
+                } else if (attribute.nodeName.startsWith('xmlns:')) {
+                    declare(attribute.nodeName.slice('xmlns:'.length), attribute.nodeValue);
+                }
+            }
+            // Nodes created by a program may have a namespace without a declaration.
+            for (const named of [node, ...attributes]) {
+                const isDeclaration = named.nodeName === 'xmlns' || named.prefix === 'xmlns';
+                if (named.namespaceUri && !isDeclaration && (named.prefix || named === node)) {
+                    declare(named.prefix || '', named.namespaceUri);
+                }
+            }
+        }
+
+        const previous = this.namespaceNodes;
+        this.namespaceNodes = new Map();
+        inScope.forEach((uri, prefix) => {
+            // `xmlns=""` cancels the default namespace: there is no node for it.
+            if (!uri) {
+                return;
+            }
+            let node = previous?.get(prefix);
+            if (!node || node.nodeValue !== uri) {
+                node = new XNode(DOM_NAMESPACE_NODE, prefix, uri, this.ownerDocument);
+                node.parentNode = this;
+            }
+            this.namespaceNodes.set(prefix, node);
+        });
+        return Array.from(this.namespaceNodes.values());
     }
 
     getElementsByTagName(name: string) {

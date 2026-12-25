@@ -40,7 +40,7 @@ export class XPath {
     private getParser(version: XPathVersion): any {
         const v = version || '1.0';
         if (!this.parsers.has(v)) {
-            this.parsers.set(v, createXPathParser(v as any));
+            this.parsers.set(v, createXPathParser(v as any, { enableNamespaceAxis: true }));
         }
         return this.parsers.get(v)!;
     }

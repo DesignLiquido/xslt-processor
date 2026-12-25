@@ -208,4 +208,13 @@ describe('domDocumentToXDocument', () => {
 
         assert.equal(result, '<output>hello</output>');
     });
+
+    it('should keep the document type out of the child nodes', () => {
+        const nativeDoc = new DOMParser().parseFromString('<!DOCTYPE r SYSTEM "r.dtd"><r/>', 'text/xml');
+        const xDoc = domDocumentToXDocument(nativeDoc);
+
+        assert.equal(xDoc.doctype.name, 'r');
+        assert.equal(xDoc.doctype.systemId, 'r.dtd');
+        assert.deepEqual(xDoc.childNodes.map((n) => n.nodeName), ['r']);
+    });
 });

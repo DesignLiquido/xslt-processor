@@ -15,6 +15,7 @@ import { NodeValue } from "../values";
 import { JsonToXmlConverter } from "../lib/src/expressions/json-to-xml-converter";
 import { sortInDocumentOrder } from "../lib/src/expressions/document-order";
 import { xmlValue } from "../../dom";
+import { indexElementsById, XDocumentType } from "../../dom/document-type";
 import { DOM_DOCUMENT_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
 import { XsltDecimalFormatSettings } from "../../xslt/types";
 
@@ -102,8 +103,8 @@ export class NodeConverter {
 
         if (!('_getTextContent' in adapted)) {
             adapted._getTextContent = function _getTextContent() {
-                // TEXT, CDATA_SECTION, ATTRIBUTE, PROCESSING_INSTRUCTION and COMMENT nodes: their own value.
-                if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 2 || this.nodeType === 7 || this.nodeType === 8) {
+                // TEXT, CDATA_SECTION, ATTRIBUTE, PROCESSING_INSTRUCTION, COMMENT and NAMESPACE nodes: their own value.
+                if (this.nodeType === 3 || this.nodeType === 4 || this.nodeType === 2 || this.nodeType === 7 || this.nodeType === 8 || this.nodeType === 13) {
                     return this.nodeValue || '';
                 }
                 if (!this.childNodes) return '';
@@ -267,6 +268,32 @@ export class NodeConverter {
             }
 
             return lookup(String(keyValue)).map((n: XNode) => this.adaptXNode(n));
+        };
+
+        // id() function (XPath 1.0 section 4.1). The second argument is from XPath 2.0.
+        // Signature: id(context, idrefs, node?)
+        functions.id = (context: XPathContext, idrefs: any, node?: any) => {
+            const root = this.rootOf(node === undefined ? context.node : Array.isArray(node) ? node[0] : node);
+            if (!root) {
+                return [];
+            }
+
+            let index = exprContext.idIndexes.get(root);
+            if (!index) {
+                index = indexElementsById(root);
+                exprContext.idIndexes.set(root, index);
+            }
+
+            const found = new Set<XNode>();
+            for (const item of Array.isArray(idrefs) ? idrefs : [idrefs]) {
+                for (const idref of this.toXPathString(item).split(/[\t\n\r ]+/)) {
+                    const element = index.get(idref);
+                    if (element) {
+                        found.add(element);
+                    }
+                }
+            }
+            return sortInDocumentOrder(Array.from(found)).map((n: XNode) => this.adaptXNode(n));
         };
 
         // current() function - XSLT specific
@@ -474,9 +501,10 @@ export class NodeConverter {
 
         // unparsed-entity-uri() function - XSLT specific (Section 12.4)
         // Signature: unparsed-entity-uri(context, entityName)
-        // Note: This requires DTD parsing support which is not commonly available in JavaScript
-        functions['unparsed-entity-uri'] = (_context: XPathContext, entityName: any) => {
-            const name = String(entityName);
+        // Note: only entities declared in the internal DTD subset are known. The URI is given
+        // as it is written, since the location of the document is not known.
+        functions['unparsed-entity-uri'] = (context: XPathContext, entityName: any) => {
+            const name = this.toXPathString(entityName);
 
             // Check if unparsed entities are provided in context
             if (exprContext.unparsedEntities && exprContext.unparsedEntities[name]) {
@@ -484,7 +512,8 @@ export class NodeConverter {
             }
 
             // Return empty string if entity not found (per XSLT spec)
-            return '';
+            const root = this.rootOf(context.node) as { doctype?: XDocumentType | null } | null;
+            return root?.doctype?.unparsedEntities.get(name) ?? '';
         };
 
         // Add user-defined XSLT functions (xsl:function)
@@ -504,6 +533,15 @@ export class NodeConverter {
         }
 
         return functions;
+    }
+
+    /** The root of the tree of a node: a document, or a result tree fragment. */
+    private rootOf(node: any): XNode | null {
+        let root = node ?? null;
+        while (root?.parentNode) {
+            root = root.parentNode;
+        }
+        return root;
     }
 
     /**
