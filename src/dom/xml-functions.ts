@@ -340,6 +340,21 @@ function xmlEscapeUnencodable(
 }
 
 /**
+ * Whether an element of the output is written by the rules of HTML. In the `html` output
+ * method, elements in a namespace, such as those of SVG, are written as XML (XSLT 1.0
+ * section 16.2). XHTML elements are not, since HTML 5 has them in that namespace.
+ * @param element An element of the output.
+ * @param options XML output options.
+ */
+function xmlIsHtmlElement(element: XNode, options: XmlOutputOptions): boolean {
+    if (options.outputMethod !== 'html' || element.prefix) {
+        return false;
+    }
+    const namespaceUri = element.getNamespaceNodes().find((n) => n.nodeName === '')?.nodeValue;
+    return !namespaceUri || namespaceUri === 'http://www.w3.org/1999/xhtml';
+}
+
+/**
  * Two spaces, used as the indentation unit per depth level when
  * `options.indent` is enabled.
  */
@@ -551,10 +566,11 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
     // HTML doesn't recognize references in these elements, so their text is not escaped.
     const isRawText = options.outputMethod === 'html' && ['script', 'style'].includes(node.nodeName.toLowerCase());
     const isCdataSection = xmlIsCdataSectionElement(node, options);
-    if (childNodes.length === 0) {
-        if (options.outputMethod === 'html' && HTML_VOID_ELEMENTS.includes(node.nodeName)) {
+    if (childNodes.every((child) => child.nodeType === DOM_TEXT_NODE && !child.nodeValue)) {
+        const isHtmlElement = xmlIsHtmlElement(node, options);
+        if (isHtmlElement && HTML_VOID_ELEMENTS.includes(node.nodeName.toLowerCase())) {
             buffer.push('>');
-        } else if (options.selfClosingTags) {
+        } else if (options.selfClosingTags && childNodes.length === 0 && !isHtmlElement) {
             buffer.push('/>');
         } else {
             buffer.push(`></${xmlFullNodeName(node)}>`);

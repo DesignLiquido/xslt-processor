@@ -26,7 +26,7 @@ describe('xsl:output', () => {
             ['version="1.1" omit-xml-declaration="no"', '<?xml version="1.1" encoding="UTF-8"?>\n<o/>'],
             ['standalone="yes"', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<o/>'],
             ['omit-xml-declaration="yes"', '<o/>'],
-            ['method="html" omit-xml-declaration="no"', '<o/>'],
+            ['method="html" omit-xml-declaration="no"', '<o></o>'],
             ['method="text" omit-xml-declaration="no"', '']
         ])('%s', async (attributes, expected) => {
             expect(await transform(`<xsl:output ${attributes}/>`, '<o/>')).toBe(expected);
@@ -39,7 +39,7 @@ describe('xsl:output', () => {
             ['doctype-public="-//O" doctype-system="o.dtd"', '<!DOCTYPE o PUBLIC "-//O" "o.dtd">\n<o/>'],
             // XML requires a system identifier.
             ['doctype-public="-//O"', '<o/>'],
-            ['method="html" doctype-public="-//O"', '<!DOCTYPE html PUBLIC "-//O">\n<o/>'],
+            ['method="html" doctype-public="-//O"', '<!DOCTYPE html PUBLIC "-//O">\n<o></o>'],
             ['method="text" doctype-system="o.dtd"', '']
         ])('%s', async (attributes, expected) => {
             expect(await transform(`<xsl:output ${attributes}/>`, '<o/>')).toBe(expected);
@@ -144,6 +144,23 @@ describe('xsl:output', () => {
     });
 
     describe('html method', () => {
+        it.each([
+            ['<p/>', '<p></p>'],
+            ['<script src="a.js"/>', '<script src="a.js"></script>'],
+            ['<DIV><BR/></DIV>', '<DIV><BR></DIV>'],
+            ['<div><hr/><frame/><basefont/></div>', '<div><hr><frame><basefont></div>'],
+            ['<br><xsl:value-of select="x"/></br>', '<br>'],
+            ['<p xmlns="http://www.w3.org/1999/xhtml"><br/><b/></p>', '<p><br><b></b></p>'],
+            // Elements in other namespaces are written as XML.
+            [
+                '<p><svg xmlns="http://www.w3.org/2000/svg"><path/><link/></svg></p>',
+                '<p><svg xmlns="http://www.w3.org/2000/svg"><path/><link/></svg></p>'
+            ],
+            ['<s:g xmlns:s="urn:s"><s:br/></s:g>', '<s:g xmlns:s="urn:s"><s:br/></s:g>']
+        ])('writes empty elements as HTML: %s', async (result, expected) => {
+            expect(await transform('<xsl:output method="html"/>', result)).toBe(expected);
+        });
+
         it('does not escape the content of script and style', async () => {
             const result = '<div><script>if (a &lt; b &amp;&amp; c) {}</script><style>a &gt; b</style><p>&lt;</p></div>';
             expect(await transform('<xsl:output method="html"/>', result)).toBe(
