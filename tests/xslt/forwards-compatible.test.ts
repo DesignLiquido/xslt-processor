@@ -208,32 +208,33 @@ describe('Forwards-Compatible Processing (XSLT 1.0 Section 2.5)', () => {
             );
         });
 
-        it('should silently ignore unknown instruction in forwards-compatible mode', async () => {
-            const xmlString = `<root>content</root>`;
-            const xsltString = `<?xml version="1.0"?>
-                <xsl:stylesheet version="4.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
-                    <xsl:template match="/">
-                        <result>
-                            <xsl:future-feature/>
-                            <span>OK</span>
-                        </result>
-                    </xsl:template>
-                </xsl:stylesheet>`;
-
-            // Suppress warning
+        it('should throw error without xsl:fallback in forwards-compatible mode', async () => {
             const originalWarn = console.warn;
             console.warn = () => {};
 
             try {
-                const xml = xmlParser.xmlParse(xmlString);
-                const xslt = xmlParser.xmlParse(xsltString);
-                const result = await xsltClass.xsltProcess(xml, xslt);
-
-                // Unknown instruction is silently ignored
-                assert.strictEqual(result, '<result><span>OK</span></result>');
+                await assert.rejects(
+                    async () => await runUnknownInstruction('4.0', ''),
+                    /Unknown XSLT instruction.*future-feature.*not supported in XSLT 4\.0/
+                );
             } finally {
                 console.warn = originalWarn;
             }
+        });
+
+        it('should not keep forwards-compatible mode for the next stylesheet', async () => {
+            const originalWarn = console.warn;
+            console.warn = () => {};
+
+            try {
+                await runUnknownInstruction('4.0', '<xsl:fallback/>');
+            } finally {
+                console.warn = originalWarn;
+            }
+            await assert.rejects(
+                async () => await runUnknownInstruction('1.0', '<xsl:fallback/>'),
+                /Unknown XSLT instruction.*not supported in XSLT 1\.0/
+            );
         });
 
         it('should execute xsl:fallback for unknown instruction in forwards-compatible mode', async () => {
@@ -298,7 +299,7 @@ describe('Forwards-Compatible Processing (XSLT 1.0 Section 2.5)', () => {
             }
         });
 
-        it('should execute only first xsl:fallback if multiple exist', async () => {
+        it('should execute all xsl:fallback children in sequence', async () => {
             const xmlString = `<root>content</root>`;
             const xsltString = `<?xml version="1.0"?>
                 <xsl:stylesheet version="4.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
@@ -321,11 +322,36 @@ describe('Forwards-Compatible Processing (XSLT 1.0 Section 2.5)', () => {
                 const xslt = xmlParser.xmlParse(xsltString);
                 const result = await xsltClass.xsltProcess(xml, xslt);
 
-                // Only first fallback should be executed
-                assert.strictEqual(result, '<result><span>FIRST</span></result>');
+                assert.strictEqual(result, '<result><span>FIRST</span><span>SECOND</span></result>');
             } finally {
                 console.warn = originalWarn;
             }
+        });
+    });
+
+    describe('Simplified stylesheets', () => {
+        const run = (version: string, content: string) =>
+            xsltClass.xsltProcess(
+                xmlParser.xmlParse('<r><i>1</i><i>2</i></r>'),
+                xmlParser.xmlParse(
+                    `<o xsl:version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</o>`
+                )
+            );
+
+        it('should use the version in xsl:version', async () => {
+            const valueOf = '<xsl:value-of select="r/i"/>';
+            assert.equal(await run('1.0', valueOf), '<o>1</o>');
+            assert.equal(await run('2.0', valueOf), '<o>1 2</o>');
+        });
+
+        it('should execute xsl:fallback as in other stylesheets', async () => {
+            const unknown = '<xsl:future-feature><xsl:fallback>F</xsl:fallback></xsl:future-feature>';
+            assert.equal(await run('2.0', unknown), '<o>F</o>');
+            await assert.rejects(async () => await run('1.0', unknown), /Unknown XSLT instruction/);
+        });
+
+        it('should throw error for invalid version', async () => {
+            await assert.rejects(async () => await run('abc', ''), /XSLT version not defined or invalid/);
         });
     });
 

@@ -187,7 +187,7 @@ export class Xslt {
      * When true, the processor is running a stylesheet with version > 1.0.
      * In this mode:
      * - Unknown top-level elements are silently ignored
-     * - Unknown XSLT instructions use xsl:fallback if available, otherwise are ignored
+     * - Unknown XSLT instructions use xsl:fallback if available, otherwise are an error
      * - Unknown attributes on XSLT elements are ignored
      */
     forwardsCompatible: boolean;
@@ -420,6 +420,8 @@ export class Xslt {
         this.outputDocument = outputDocument;
         // The previous transformation of this instance may have used other values.
         this.resetOutputProperties();
+        this.version = '';
+        this.forwardsCompatible = false;
         const expressionContext = new ExprContext([xmlDoc]);
         expressionContext.warningsCallback = this.warningsCallback;
         expressionContext.stylesheetRoot = stylesheet;
@@ -428,6 +430,14 @@ export class Xslt {
         if (this.options.parameters.length > 0) {
             for (const parameter of this.options.parameters) {
                 expressionContext.setVariable(parameter.name, this.toNodeValue(parameter.value));
+            }
+        }
+
+        const root = stylesheet.documentElement as XNode | null;
+        if (root && !this.isXsltElement(root)) {
+            const version = this.getSimplifiedStylesheetVersion(root);
+            if (version !== null) {
+                this.setStylesheetVersion(version, expressionContext);
             }
         }
 
@@ -527,21 +537,13 @@ export class Xslt {
                     await this.xsltElement(context, template, output);
                     break;
                 case 'fallback':
-                    // Allow fallback only when its parent is an extension element
-                    const parent = template.parentNode;
-                    const isExtensionParent =
-                        parent &&
-                        parent.nodeType === DOM_ELEMENT_NODE &&
-                        !this.isExtensionElementSupported(parent);
-
-                    if (!isExtensionParent) {
+                    // An unknown instruction runs its `xsl:fallback` children by itself. In an
+                    // instruction that is supported, they do nothing (XSLT 1.0 section 15).
+                    if (!template.parentNode?.namespaceUri && !this.isXsltElement(template.parentNode)) {
                         throw new Error(
                             '<xsl:fallback> must be a direct child of an extension element'
                         );
                     }
-
-                    // Execute the fallback's children in the current context/output
-                    await this.xsltChildNodes(context, template, output);
                     break;
                 case 'for-each':
                     await this.xsltForEach(context, template, output);
@@ -693,11 +695,11 @@ export class Xslt {
     /**
      * Handle unknown XSLT instructions per XSLT 1.0 Section 2.5 (Forwards-Compatible Processing).
      *
-     * If the instruction has an `xsl:fallback` child, it is executed, unless the
-     * stylesheet version is 1.0: in it, an unknown instruction is always an error.
+     * The `xsl:fallback` children of the instruction are executed. Without them, or if
+     * the stylesheet version is 1.0, the unknown instruction is an error.
      *
-     * Without `xsl:fallback`, the instruction is silently ignored in forwards-compatible
-     * mode (a version other than 1.0, 2.0 and 3.0), and is an error otherwise.
+     * An unknown top-level element is ignored in forwards-compatible mode (a version
+     * other than 1.0, 2.0 and 3.0), and is an error otherwise.
      *
      * @param context The Expression Context
      * @param template The unknown XSLT instruction element
@@ -706,32 +708,30 @@ export class Xslt {
     protected async xsltUnknownInstruction(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
         const elementName = `xsl:${template.localName}`;
 
-        const version = context.xsltVersion || '1.0';
+        const version = this.forwardsCompatible ? this.version : context.xsltVersion || '1.0';
+        const parent = template.parentNode;
+        const isTopLevel = this.isXsltElement(parent, 'stylesheet') || this.isXsltElement(parent, 'transform');
 
-        if (this.forwardsCompatible || version !== '1.0') {
-            const fallback = this.getFallbackElement(template);
-
-            if (fallback) {
-                await this.xsltChildNodes(context, fallback, output);
-                return;
-            }
-
-            if (this.forwardsCompatible) {
-                return;
-            }
-
-            throw new Error(
-                `Unknown XSLT instruction: <${elementName}>. ` +
-                `This element is not supported in XSLT ${version}. ` +
-                `Add an <xsl:fallback> child to it to define what to do instead.`
-            );
+        if (isTopLevel && this.forwardsCompatible) {
+            return;
         }
 
+        if (!isTopLevel && version !== '1.0') {
+            const fallbacks = this.getFallbackElements(template);
+            if (fallbacks.length > 0) {
+                await this.executeFallbacks(context, fallbacks, output);
+                return;
+            }
+        }
+
+        const advice = isTopLevel
+            ? ''
+            : version === '1.0'
+                ? ' If this is a future XSLT version feature, use version="2.0" or higher, ' +
+                  'and add an <xsl:fallback> child to it to define what to do instead.'
+                : ' Add an <xsl:fallback> child to it to define what to do instead.';
         throw new Error(
-            `Unknown XSLT instruction: <${elementName}>. ` +
-            `This element is not supported in XSLT 1.0. ` +
-            `If this is a future XSLT version feature, use version="2.0" or higher, ` +
-            `and add an <xsl:fallback> child to it to define what to do instead.`
+            `Unknown XSLT instruction: <${elementName}>. This element is not supported in XSLT ${version}.${advice}`
         );
     }
 
@@ -2419,16 +2419,26 @@ export class Xslt {
             return root;
         }
 
-        const version = root?.childNodes.find(
-            (n) => n.nodeType === DOM_ATTRIBUTE_NODE && this.isXsltElement(n, 'version')
-        );
-        if (!version) {
+        const version = root ? this.getSimplifiedStylesheetVersion(root) : null;
+        if (version === null) {
             throw new Error(
                 `<${elementName}>: "${href}" is not a stylesheet. Its root element must be <xsl:stylesheet> or ` +
                 '<xsl:transform>, or have an xsl:version attribute.'
             );
         }
-        return this.expandSimplifiedStylesheet(root, version.nodeValue);
+        return this.expandSimplifiedStylesheet(root, version);
+    }
+
+    /**
+     * Reads the version of a simplified stylesheet.
+     * @param root The root element of the stylesheet, which is a literal result element.
+     * @returns The value of its `xsl:version` attribute, or null if it doesn't have one.
+     */
+    private getSimplifiedStylesheetVersion(root: XNode): string | null {
+        const attribute = root.childNodes.find(
+            (n) => n.nodeType === DOM_ATTRIBUTE_NODE && this.isXsltElement(n, 'version')
+        );
+        return attribute ? attribute.nodeValue : null;
     }
 
     /**
@@ -4124,6 +4134,38 @@ export class Xslt {
     }
 
     /**
+     * Sets the XSLT version of the stylesheet, and whether it is processed in
+     * forwards-compatible mode (XSLT 1.0 section 2.5).
+     * @param version The value of the version attribute.
+     * @param context The Expression Context, whose version is set too.
+     */
+    private setStylesheetVersion(version: string, context: ExprContext): void {
+        const versionNumber = parseFloat(version);
+
+        if (isNaN(versionNumber) || versionNumber <= 0) {
+            throw new Error(
+                `XSLT version not defined or invalid. Actual resolved version: ${version || '(none)'}.`
+            );
+        }
+
+        this.version = version;
+
+        // A version that is not supported enters forwards-compatible mode, so that stylesheets
+        // written for future versions can be processed with graceful fallback.
+        this.forwardsCompatible = versionNumber > 1.0 && !['2.0', '3.0'].includes(version);
+        if (this.forwardsCompatible) {
+            // Treat as 1.0 for processing, but remember the original version.
+            context.xsltVersion = '1.0';
+            this.warningsCallback(
+                `XSLT Warning: Stylesheet version "${version}" is not directly supported. ` +
+                `Entering forwards-compatible processing mode (XSLT 1.0 Section 2.5).`
+            );
+        } else {
+            context.xsltVersion = version as any;
+        }
+    }
+
+    /**
      * Validates XSLT stylesheet/transform attributes.
      * According to XSLT specification, validates:
      * - Required version attribute
@@ -4160,32 +4202,7 @@ export class Xslt {
             // Handle version attribute (XSLT 1.0 Section 2.5)
             if (nodeName === 'version') {
                 versionFound = true;
-
-                // Parse version as a number for comparison
-                const versionNum = parseFloat(nodeValue);
-
-                if (isNaN(versionNum) || versionNum <= 0) {
-                    throw new Error(
-                        `XSLT version not defined or invalid. Actual resolved version: ${nodeValue || '(none)'}.`
-                    );
-                }
-
-                // XSLT 1.0 Section 2.5: Forwards-Compatible Processing
-                // If the version is greater than what we support (1.0), enter forwards-compatible mode
-                // This allows stylesheets written for future versions to be processed with graceful fallback
-                if (versionNum > 1.0 && !['2.0', '3.0'].includes(nodeValue)) {
-                    this.forwardsCompatible = true;
-                    // Treat as 1.0 for processing but remember original version
-                    this.version = nodeValue;
-                    context.xsltVersion = '1.0';
-                    this.warningsCallback(
-                        `XSLT Warning: Stylesheet version "${nodeValue}" is not directly supported. ` +
-                        `Entering forwards-compatible processing mode (XSLT 1.0 Section 2.5).`
-                    );
-                } else {
-                    this.version = nodeValue;
-                    context.xsltVersion = nodeValue as any;
-                }
+                this.setStylesheetVersion(nodeValue, context);
                 continue;
             }
 
@@ -5909,21 +5926,26 @@ export class Xslt {
     }
 
     /**
-     * Get the fallback element from an extension element if it exists.
-     * Searches for the first direct xsl:fallback child.
-     * @param node The extension element.
-     * @returns The fallback element, or null if not found.
+     * Gets the `xsl:fallback` children of an extension element or an unknown instruction.
+     * @param node The element.
+     * @returns The `xsl:fallback` elements, in document order.
      */
-    protected getFallbackElement(node: XNode): XNode | null {
-        for (const child of node.childNodes) {
-            if (
-                child.nodeType === DOM_ELEMENT_NODE &&
-                this.isXsltElement(child, 'fallback')
-            ) {
-                return child;
-            }
+    protected getFallbackElements(node: XNode): XNode[] {
+        return node.childNodes.filter(
+            (child) => child.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(child, 'fallback')
+        );
+    }
+
+    /**
+     * Executes the content of `xsl:fallback` elements, in sequence (XSLT 1.0 section 15).
+     * @param context The Expression Context.
+     * @param fallbacks The `xsl:fallback` elements.
+     * @param output The output node.
+     */
+    private async executeFallbacks(context: ExprContext, fallbacks: XNode[], output?: XNode): Promise<void> {
+        for (const fallback of fallbacks) {
+            await this.xsltChildNodes(context, fallback, output);
         }
-        return null;
     }
 
     /**
@@ -5938,12 +5960,10 @@ export class Xslt {
         element: XNode,
         output?: XNode
     ) {
-        // Check if there's a fallback
-        const fallback = this.getFallbackElement(element);
+        const fallbacks = this.getFallbackElements(element);
 
-        if (fallback) {
-            // Execute fallback content
-            await this.xsltChildNodes(context, fallback, output);
+        if (fallbacks.length > 0) {
+            await this.executeFallbacks(context, fallbacks, output);
         } else {
             // No fallback: treat as literal result element
             // (Copy the element and its content to output)

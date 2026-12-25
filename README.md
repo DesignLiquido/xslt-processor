@@ -529,7 +529,9 @@ After version 6.2.0:
 - `<xsl:sort>` uses `lang` and `case-order`. Without both, text is still compared by character code, so uppercase letters come before lowercase ones. With `data-type="number"`, values that are not numbers come first.
 - `<xsl:number>` writes numbers in the script of the format token, such as `α`, `א`, `あ`, `一` or `١`. Before, these were taken as text or as `1`. Alphabetic sequences are the default, and `letter-value="traditional"` selects the traditional numerals of Greek, Cyrillic, Hebrew, Arabic, Armenian and Georgian. `format="a"` writes zero as `0`, not as nothing, and `grouping-separator` only applies to digits.
 - The attributes of `<xsl:sort>` and `<xsl:number>` that the standard defines as attribute value templates, such as `order` and `format`, are evaluated as such: write `{{` for a literal brace.
-- `<xsl:fallback>` in an unknown `xsl:*` instruction also runs in stylesheets with version 2.0 or 3.0.
+- `<xsl:fallback>` in an unknown `xsl:*` instruction also runs in stylesheets with version 2.0 or 3.0. All `<xsl:fallback>` children run, not only the first one, and in an instruction that is supported they do nothing. Before, that was an error.
+- In stylesheets with a version other than 1.0, 2.0 and 3.0, an unknown `xsl:*` instruction without `<xsl:fallback>` is an error. Before, it was ignored. Unknown top-level elements are still ignored.
+- The `xsl:version` attribute of a simplified stylesheet, whose root is a literal result element, is used. Before, these stylesheets were always processed as version 1.0.
 
 #### Version 2
 

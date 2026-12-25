@@ -173,9 +173,9 @@ describe('xsl:fallback', () => {
     });
 
     /**
-     * Test 6: Fallback with multiple children (only direct xsl:fallback is processed)
+     * Test 6: All direct xsl:fallback children are processed, and nothing else
      */
-    it('should only process first xsl:fallback child, ignore others', async () => {
+    it('should process all xsl:fallback children, ignore other children', async () => {
         const styleSheet = `
             <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
                            xmlns:ext="http://example.com/ext"
@@ -203,7 +203,8 @@ describe('xsl:fallback', () => {
 
         const result = await xslt.xsltProcess(doc, styleDoc);
         expect(result).toContain('First fallback');
-        expect(result).not.toContain('Second fallback');
+        expect(result).toContain('Second fallback');
+        expect(result).not.toContain('Not fallback');
     });
 
     /**
@@ -325,5 +326,32 @@ describe('xsl:fallback', () => {
         expect(result).toContain('<processed>A</processed>');
         expect(result).toContain('<processed>B</processed>');
         expect(result).toContain('<processed>C</processed>');
+    });
+
+    it.each([
+        ['xsl:if', '<xsl:if test="true()">x<xsl:fallback>F</xsl:fallback></xsl:if>', 'x'],
+        ['xsl:for-each', '<xsl:for-each select="//i"><xsl:fallback>F</xsl:fallback>x</xsl:for-each>', 'xx'],
+        ['xsl:copy-of', '<xsl:copy-of select="//i[1]"><xsl:fallback>F</xsl:fallback></xsl:copy-of>', '<i>1</i>'],
+        [
+            'xsl:perform-sort',
+            '<xsl:perform-sort><xsl:sort select="."/><a>2</a><a>1</a><xsl:fallback>F</xsl:fallback></xsl:perform-sort>',
+            '<a>1</a><a>2</a>'
+        ],
+        [
+            'xsl:analyze-string',
+            '<xsl:analyze-string select="\'a1\'" regex="[0-9]"><xsl:matching-substring>x</xsl:matching-substring>' +
+                '<xsl:fallback>F</xsl:fallback></xsl:analyze-string>',
+            'x'
+        ]
+    ])('should do nothing in %s, which is supported', async (_name, instruction, expected) => {
+        const result = await xslt.xsltProcess(
+            xmlParser.xmlParse('<r><i>1</i><i>2</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+                    <xsl:template match="/"><o>${instruction}</o></xsl:template>
+                </xsl:stylesheet>`
+            )
+        );
+        expect(result).toBe(`<o>${expected}</o>`);
     });
 });

@@ -287,7 +287,7 @@ The `xsl:number` element supports comprehensive number formatting:
 When `version` is greater than 1.0 (but not explicitly 2.0 or 3.0), the processor enters forwards-compatible mode:
 
 - Unknown top-level elements are silently ignored
-- Unknown XSLT instructions use `xsl:fallback` if provided
+- Unknown XSLT instructions use `xsl:fallback` if provided, and are an error otherwise
 - Unknown attributes are ignored
 
 ### Example
