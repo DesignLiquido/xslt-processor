@@ -167,7 +167,7 @@ const xslt = new Xslt({ parameters: [
 // In XSLT: <xsl:value-of select="$lookup/lookup/entry[@key='a']"/>
 ```
 
-- `fetchFunction` (`(uri: string) => Promise<string>`, optional): a custom function for loading external resources referenced by `<xsl:import>` and `<xsl:include>`. Receives the URI and must return the fetched content as a string. Defaults to the global `fetch` API, and rejects responses with an HTTP error status. This is useful for:
+- `fetchFunction` (`(uri: string) => Promise<string>`, optional): a custom function for loading external resources referenced by `<xsl:import>` and `<xsl:include>`. Receives the URI, already resolved against the location of the stylesheet that contains it, and must return the fetched content as a string. Defaults to the global `fetch` API, and rejects responses with an HTTP error status. This is useful for:
     - Denying external loading entirely;
     - Loading from the local filesystem or other non-HTTP sources;
     - Transforming or remapping URIs before fetching.
@@ -204,6 +204,7 @@ const xslt = new Xslt({
 });
 ```
 
+- `stylesheetUri` (`string`, optional): the location of the main stylesheet, such as `https://example.com/styles/main.xsl` or `styles/main.xsl`. The `href` of its `<xsl:import>` and `<xsl:include>` is resolved against it. Without it, they are given to `fetchFunction` as they are written.
 - `documentLoader` (`(uri: string) => XNode | null`, optional): resolves URIs passed to the XPath `document()` function ([XSLT 1.0 §12.1](https://www.w3.org/TR/1999/REC-xslt-19991116#document)). Receives the URI and must return a parsed `XNode` document, or `null`/`undefined` if it can't be loaded (in which case `document()` returns an empty node-set). Not set by default — without it, `document()` only resolves the empty-string URI (`document('')`, the stylesheet itself); any other URI returns an empty node-set.
     - **Must be synchronous** — `document()` is evaluated synchronously during XPath evaluation, so it can't `await` a fetch. Pre-load and cache documents ahead of time if they come from an async source.
     - Inherited automatically by nested contexts (e.g. inside `xsl:for-each`, `xsl:apply-templates`), so it only needs to be set once on the `Xslt` constructor.
@@ -513,6 +514,14 @@ Whitespace-only text nodes are no longer dropped from the output. Source whitesp
 Since version 6.0.2, the `text` output method (`<xsl:output method="text"/>`) no longer escapes text, as the XSLT standard requires: `&`, `<` and `>` are written as they are, not as `&amp;`, `&lt;` and `&gt;`. Before, they were escaped whenever the `escape` option was on, which is the default. The `xml` and `html` output methods are unchanged.
 
 Since version 6.2.0, `cData`, `escape` and `selfClosingTags` are `true` unless you set them to `false`, as documented in [`Xslt` class options](#xslt-class-options). Before, passing any options object to `Xslt` turned off the ones it did not mention. If you relied on that, set them to `false` explicitly.
+
+After version 6.2.0:
+
+- The `href` of `<xsl:import>` and `<xsl:include>` in an imported or included stylesheet is resolved against the location of that stylesheet, as the XSLT standard requires. If `a/main.xsl` includes `b.xsl`, `fetchFunction` receives `a/b.xsl`, not `b.xsl`.
+- With `<xsl:output method="html" encoding="..."/>`, a `meta` element with the encoding is added to `head`, if it doesn't have one. Add `include-content-type="no"` to `<xsl:output>` to leave it out.
+- In the `html` output method, the content of `script` and `style` is not escaped.
+- `<xsl:apply-imports/>` uses the built-in templates when no imported template matches. Before, it did nothing.
+- `<xsl:output>` attributes that had no effect are now used: `cdata-section-elements`, `doctype-public`, `doctype-system`, `encoding`, `omit-xml-declaration`, `standalone`, and `indent` without `method`. The XML declaration is only written with `omit-xml-declaration="no"` or `standalone`. The standard says to write it by default, but that would change the output of most stylesheets.
 
 #### Version 2
 

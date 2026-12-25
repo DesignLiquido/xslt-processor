@@ -25,6 +25,16 @@ describe('xsl:output indent', () => {
         expect(result).toBe('<BAR>\n  <QUX/>\n</BAR>');
     });
 
+    it('does not need the method attribute', async () => {
+        const xmlParser = new XmlParser();
+        const stylesheet = xmlParser.xmlParse(`<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+            <xsl:output indent="yes"/>
+            <xsl:template match="/"><a><b/></a></xsl:template>
+        </xsl:stylesheet>`);
+
+        expect(await new Xslt().xsltProcess(xmlParser.xmlParse('<r/>'), stylesheet)).toBe('<a>\n  <b/>\n</a>');
+    });
+
     it('does not indent when indent="no" (default)', async () => {
         const xmlString = `<FOO></FOO>`;
         const xsltString = `<?xml version="1.0" encoding="utf-8"?>

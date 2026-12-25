@@ -220,8 +220,120 @@ export function xmlTransformedText(
     }
 ) {
     const buffer: string[] = [];
+    const isXml = options.outputMethod === 'xml' || options.outputMethod === 'xhtml';
+    if (isXml && (options.omitXmlDeclaration === false || (options.standalone && !options.omitXmlDeclaration))) {
+        const version = options.outputVersion === '1.1' ? '1.1' : '1.0';
+        const standalone = options.standalone ? ` standalone="${options.standalone}"` : '';
+        buffer.push(`<?xml version="${version}" encoding="${options.encoding || 'UTF-8'}"${standalone}?>\n`);
+    }
     xmlTransformedTextRecursive(node, buffer, options, 0);
     return buffer.join('');
+}
+
+/**
+ * Returns the document type declaration asked for by `doctype-system` and `doctype-public`.
+ * @param root The document element.
+ * @param options XML output options.
+ * @returns The declaration, or an empty string if there is none.
+ */
+function xmlDocumentType(root: XNode, options: XmlOutputOptions): string {
+    const { outputMethod, doctypePublic, doctypeSystem } = options;
+    const isHtml = outputMethod === 'html';
+    // XML requires a system identifier. HTML does not.
+    if (outputMethod === 'text' || !(doctypeSystem || (isHtml && doctypePublic))) {
+        return '';
+    }
+
+    const literal = (value: string) => (value.includes('"') ? `'${value}'` : `"${value}"`);
+    let externalId = doctypePublic ? `PUBLIC ${literal(doctypePublic)}` : 'SYSTEM';
+    if (doctypeSystem) {
+        externalId += ` ${literal(doctypeSystem)}`;
+    }
+    return `<!DOCTYPE ${isHtml ? 'html' : xmlFullNodeName(root)} ${externalId}>\n`;
+}
+
+/**
+ * Creates the `meta` element that declares the encoding in the `html` output method
+ * (XSLT 1.0 section 16.2), if one was asked for and the `head` doesn't have one.
+ * @param head An element of the output.
+ * @param childNodes Its child nodes.
+ * @param options XML output options.
+ * @returns The element, or `null` if it is not needed.
+ */
+function xmlCreateContentTypeMeta(head: XNode, childNodes: XNode[], options: XmlOutputOptions): XNode | null {
+    if (
+        options.outputMethod !== 'html' ||
+        !options.encoding ||
+        options.includeContentType === false ||
+        head.nodeName.toLowerCase() !== 'head'
+    ) {
+        return null;
+    }
+
+    const isDeclared = childNodes.some(
+        (child) => child.nodeType === DOM_ELEMENT_NODE &&
+            child.nodeName.toLowerCase() === 'meta' &&
+            child.childNodes.some(
+                (attribute) => attribute.nodeType === DOM_ATTRIBUTE_NODE && (
+                    attribute.nodeName.toLowerCase() === 'charset' ||
+                    (attribute.nodeName.toLowerCase() === 'http-equiv' &&
+                        String(attribute.nodeValue).toLowerCase() === 'content-type')
+                )
+            )
+    );
+    if (isDeclared) {
+        return null;
+    }
+
+    const meta = new XNode(DOM_ELEMENT_NODE, 'meta', null, head.ownerDocument);
+    if (options.outputVersion?.startsWith('5')) {
+        meta.setAttribute('charset', options.encoding);
+    } else {
+        meta.setAttribute('http-equiv', 'Content-Type');
+        meta.setAttribute('content', `${options.mediaType || 'text/html'}; charset=${options.encoding}`);
+    }
+    return meta;
+}
+
+/**
+ * Whether the text of an element has to be written in CDATA sections.
+ * @param element An element of the output.
+ * @param options XML output options.
+ */
+function xmlIsCdataSectionElement(element: XNode, options: XmlOutputOptions): boolean {
+    if (!options.cdataSectionElements || options.outputMethod === 'html') {
+        return false;
+    }
+
+    const candidates = options.cdataSectionElements.filter((name) => name.localName === element.localName);
+    if (candidates.length === 0) {
+        return false;
+    }
+    // The elements of the output are created without `namespaceUri`, but with declarations.
+    const namespaceNode = element.getNamespaceNodes().find((n) => n.nodeName === (element.prefix || ''));
+    return candidates.some((name) => name.namespaceUri === (namespaceNode?.nodeValue ?? ''));
+}
+
+/**
+ * Writes the characters that the output encoding doesn't have as character references.
+ * Encodings other than US-ASCII and ISO-8859-1 are taken as having all of them.
+ * @param text The text, already escaped.
+ * @param options XML output options.
+ */
+function xmlEscapeUnencodable(text: string, options: XmlOutputOptions): string {
+    const encoding = (options.encoding || '').toLowerCase();
+    let limit: number;
+    if (encoding === 'us-ascii' || encoding === 'ascii') {
+        limit = 0x7f;
+    } else if (encoding === 'iso-8859-1' || encoding === 'latin1') {
+        limit = 0xff;
+    } else {
+        return text;
+    }
+    return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0080-\uFFFF]/g, (character) => {
+        const codePoint = character.codePointAt(0)!;
+        return codePoint > limit ? `&#${codePoint};` : character;
+    });
 }
 
 /**
@@ -247,6 +359,10 @@ function xmlIsIndentEligibleOutputMethod(options: XmlOutputOptions): boolean {
  */
 function isXmlWhitespaceOnly(text: string): boolean {
     return !/[^\t\n\r ]/.test(text);
+}
+
+function isTextOrCdata(node: XNode): boolean {
+    return node.nodeType === DOM_TEXT_NODE || node.nodeType === DOM_CDATA_SECTION_NODE;
 }
 
 /**
@@ -302,7 +418,7 @@ function xmlTransformedTextRecursive(node: XNode, buffer: string[], options: Xml
             // The text output method writes characters as they are, without escaping.
             const finalText =
                 node.escape && options.escape && options.outputMethod !== 'text'
-                    ? xmlEscapeText(node.nodeValue)
+                    ? xmlEscapeUnencodable(xmlEscapeText(node.nodeValue), options)
                     : node.nodeValue;
             buffer.push(finalText);
         }
@@ -311,7 +427,7 @@ function xmlTransformedTextRecursive(node: XNode, buffer: string[], options: Xml
             // For text output, extract the raw content without CDATA markers
             buffer.push(nodeValue);
         } else if (options.cData) {
-            buffer.push(xmlEscapeText(nodeValue));
+            buffer.push(xmlEscapeUnencodable(xmlEscapeText(nodeValue), options));
         } else {
             buffer.push(`<![CDATA[${nodeValue}]]>`);
         }
@@ -353,7 +469,14 @@ function xmlTransformedTextRecursive(node: XNode, buffer: string[], options: Xml
         }
         childNodes.sort((a, b) => a.siblingPosition - b.siblingPosition);
 
+        // The document type declaration goes right before the document element.
+        const documentElement = nodeType === DOM_DOCUMENT_NODE
+            ? childNodes.find((child) => child.nodeType === DOM_ELEMENT_NODE)
+            : undefined;
         for (let i = 0; i < childNodes.length; ++i) {
+            if (childNodes[i] === documentElement) {
+                buffer.push(xmlDocumentType(documentElement, options));
+            }
             xmlTransformedTextRecursive(childNodes[i], buffer, options, depth);
         }
     }
@@ -399,7 +522,7 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
         }
 
         if (attribute.nodeName && attribute.nodeValue !== null && attribute.nodeValue !== undefined) {
-            buffer.push(` ${xmlFullNodeName(attribute)}="${xmlEscapeAttr(attribute.nodeValue)}"`);
+            buffer.push(` ${xmlFullNodeName(attribute)}="${xmlEscapeUnencodable(xmlEscapeAttr(attribute.nodeValue), options)}"`);
         }
     }
 
@@ -418,6 +541,13 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
     }
 
     childNodes = childNodes.sort((a, b) => a.siblingPosition - b.siblingPosition);
+    const contentTypeMeta = xmlCreateContentTypeMeta(node, childNodes, options);
+    if (contentTypeMeta) {
+        childNodes = [contentTypeMeta, ...childNodes];
+    }
+    // HTML doesn't recognize references in these elements, so their text is not escaped.
+    const isRawText = options.outputMethod === 'html' && ['script', 'style'].includes(node.nodeName.toLowerCase());
+    const isCdataSection = xmlIsCdataSectionElement(node, options);
     if (childNodes.length === 0) {
         if (options.outputMethod === 'html' && HTML_VOID_ELEMENTS.includes(node.nodeName)) {
             buffer.push('>');
@@ -441,6 +571,20 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
                     continue;
                 }
                 buffer.push('\n' + INDENT_UNIT.repeat(depth + 1));
+            }
+            if ((isRawText || isCdataSection) && isTextOrCdata(child)) {
+                // Adjacent text nodes make only one section.
+                let text = child.nodeValue;
+                while (i + 1 < childNodes.length && isTextOrCdata(childNodes[i + 1])) {
+                    text += childNodes[++i].nodeValue;
+                }
+                if (isRawText) {
+                    buffer.push(text);
+                } else if (text) {
+                    // `]]>` can't be inside a section: it is split between two.
+                    buffer.push(`<![CDATA[${text.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`);
+                }
+                continue;
             }
             xmlTransformedTextRecursive(child, buffer, options, depth + 1);
         }

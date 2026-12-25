@@ -8,17 +8,11 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ## XSLT 1.0
 
-### `xsl:import` and `xsl:include`
-
-- [ ] `href` is passed to `fetchFunction` as it is written, not resolved against the location of the stylesheet that contains it.
-- [ ] A literal result element as the root of the imported or included document (simplified stylesheet syntax).
-- [ ] `xsl:apply-imports` does nothing when no imported template matches. It should use the built-in template.
-
 ### `xsl:output`
 
-- [ ] These attributes have no effect: `cdata-section-elements`, `doctype-public`, `doctype-system`, `encoding`, `media-type`, `omit-xml-declaration`, `standalone`. The XML declaration is never written.
-- [ ] `indent="yes"` only works when `method` is also set.
-- [ ] `html` method: the content of `script` and `style` is escaped, and no `meta` element with the encoding is added to `head`.
+- [ ] The XML declaration is only written with `omit-xml-declaration="no"` or `standalone`. The standard says to write it by default.
+- [ ] The default method is always `xml`. It should be `html` when the document element is `html`, in no namespace.
+- [ ] `encoding`: only US-ASCII and ISO-8859-1 are known to lack characters, which are written as references.
 
 ### Other instructions
 
