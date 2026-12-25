@@ -194,3 +194,105 @@ describe('xsl:with-param and apply-templates', () => {
         assert.equal(outXmlString, '<out>100%</out>');
     });
 });
+
+describe('scope of variables and parameters', () => {
+    const transform = async (content: string, version = '1.0', options = {}) => {
+        const xmlParser = new XmlParser();
+        const stylesheet = xmlParser.xmlParse(
+            `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f">
+                <xsl:output method="text"/>${content}
+            </xsl:stylesheet>`
+        );
+        const xml = xmlParser.xmlParse('<r><i>1</i><i>2</i><i>3</i></r>');
+        return new Xslt(options).xsltProcess(xml, stylesheet);
+    };
+    /** A named template that writes its parameter `q`, `D` by default. */
+    const writeQ = '<xsl:template name="q"><xsl:param name="q" select="\'D\'"/><xsl:value-of select="$q"/></xsl:template>';
+    const callQ = '<xsl:call-template name="q"/>';
+
+    it('does not pass a parameter on to templates called further down', async () => {
+        expect(await transform(`${writeQ}
+            <xsl:template match="/"><xsl:call-template name="a"><xsl:with-param name="q" select="'A'"/></xsl:call-template></xsl:template>
+            <xsl:template name="a"><xsl:param name="q"/><xsl:value-of select="$q"/>${callQ}</xsl:template>`)).toBe('AD');
+    });
+
+    it('does not replace a default value with a variable of the caller', async () => {
+        expect(await transform(
+            `${writeQ}<xsl:template match="/"><xsl:variable name="q" select="'A'"/>${callQ}</xsl:template>`
+        )).toBe('D');
+    });
+
+    it('uses the global variable, not the one of the caller that hides it', async () => {
+        expect(await transform(`<xsl:variable name="g" select="'G'"/>
+            <xsl:template match="/"><xsl:variable name="g" select="'A'"/><xsl:value-of select="$g"/><xsl:call-template name="a"/></xsl:template>
+            <xsl:template name="a"><xsl:value-of select="$g"/></xsl:template>`)).toBe('AG');
+    });
+
+    it('rejects a variable of the caller', async () => {
+        await expect(transform(`
+            <xsl:template match="/"><xsl:variable name="v" select="1"/><xsl:call-template name="a"/></xsl:template>
+            <xsl:template name="a"><xsl:value-of select="$v"/></xsl:template>`)).rejects.toThrow('$v');
+    });
+
+    it('computes all the values before passing them', async () => {
+        expect(await transform(`
+            <xsl:template match="/"><xsl:call-template name="a"/></xsl:template>
+            <xsl:template name="a">
+                <xsl:param name="x" select="1"/><xsl:param name="y" select="2"/>
+                <xsl:value-of select="concat($x, $y, ' ')"/>
+                <xsl:if test="$x = 1"><xsl:call-template name="a">
+                    <xsl:with-param name="x" select="$y"/><xsl:with-param name="y" select="$x"/>
+                </xsl:call-template></xsl:if>
+            </xsl:template>`)).toBe('12 21 ');
+    });
+
+    it('lets the sort keys of xsl:apply-templates use variables', async () => {
+        expect(await transform(`<xsl:template match="/">
+                <xsl:variable name="sign" select="-1"/>
+                <xsl:apply-templates select="//i"><xsl:sort select=". * $sign" data-type="number"/></xsl:apply-templates>
+            </xsl:template>`)).toBe('321');
+    });
+
+    it('does not let functions see the variables of the caller', async () => {
+        expect(await transform(`<xsl:variable name="g" select="'G'"/>
+            <xsl:function name="f:a"><xsl:param name="x"/><xsl:sequence select="concat($g, $x)"/></xsl:function>
+            <xsl:template match="/"><xsl:variable name="g" select="'A'"/><xsl:value-of select="f:a('x')"/></xsl:template>`, '2.0'
+        )).toBe('Gx');
+    });
+
+    it.each([
+        ['1.0', 'DDD'],
+        ['2.0', 'PPP']
+    ])('passes parameters through the built-in templates or not: version %s', async (version, expected) => {
+        expect(await transform(`
+            <xsl:template match="/"><xsl:apply-templates select="r"><xsl:with-param name="q" select="'P'"/></xsl:apply-templates></xsl:template>
+            <xsl:template match="i"><xsl:param name="q" select="'D'"/><xsl:value-of select="$q"/></xsl:template>`, version
+        )).toBe(expected);
+    });
+
+    it('gives the parameters option to the first template only', async () => {
+        expect(await transform(
+            `${writeQ}<xsl:template match="/"><xsl:param name="q" select="'A'"/><xsl:value-of select="$q"/>${callQ}</xsl:template>`,
+            '1.0',
+            { parameters: [{ name: 'q', value: 'O' }] }
+        )).toBe('OD');
+    });
+
+    describe('tunnel parameters', () => {
+        const parameter = '<xsl:param name="q" select="\'D\'" tunnel="yes"/><xsl:value-of select="$q"/>';
+
+        it('go through templates that do not declare them', async () => {
+            expect(await transform(`
+                <xsl:template match="/"><xsl:apply-templates select="r"><xsl:with-param name="q" select="'T'" tunnel="yes"/></xsl:apply-templates></xsl:template>
+                <xsl:template match="i"><xsl:call-template name="a"/></xsl:template>
+                <xsl:template name="a"><xsl:param name="q" select="'-'"/><xsl:value-of select="$q"/><xsl:call-template name="b"/></xsl:template>
+                <xsl:template name="b">${parameter}</xsl:template>`, '2.0')).toBe('-T-T-T');
+        });
+
+        it('are different from other parameters with the same name', async () => {
+            expect(await transform(`
+                <xsl:template match="/"><xsl:call-template name="a"><xsl:with-param name="q" select="'P'"/></xsl:call-template></xsl:template>
+                <xsl:template name="a">${parameter}</xsl:template>`, '2.0')).toBe('D');
+        });
+    });
+});
