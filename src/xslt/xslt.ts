@@ -757,15 +757,16 @@ export class Xslt {
         // Also collect templates from accepted components in used packages
         expandedTemplates = expandedTemplates.concat(this.collectAcceptedTemplates(effectiveMode));
 
-        // Clone context and set any xsl:with-param parameters defined on
-        // the <xsl:apply-templates> element so they are visible to the
-        // templates executed for each selected node.
-        const paramContext = context.clone();
-        await this.xsltWithParam(paramContext, template);
-        const modifiedContext = paramContext.clone(nodes);
         // Honour <xsl:sort> children (XSLT 1.0 section 10): the selected nodes
-        // are processed in sorted order, not document order.
-        this.xsltSort(modifiedContext, template);
+        // are processed in sorted order, not document order. The sort keys may use
+        // the variables of this template.
+        const sortContext = context.clone(nodes);
+        this.xsltSort(sortContext, template);
+
+        // The templates executed for each selected node have the values of the
+        // xsl:with-param elements, but not the variables of this template.
+        const paramContext = await this.xsltWithParam(context, template);
+        const modifiedContext = paramContext.clone(sortContext.nodeList);
         // Process nodes in sorted order (document order without xsl:sort), selecting the BEST matching template for each node.
         // This is the XSLT 3.0 compliant behavior - only ONE template executes per node.
         for (let j = 0; j < modifiedContext.contextSize(); ++j) {
@@ -941,6 +942,14 @@ export class Xslt {
 
         const childNodes = this.getChildNodesToProcess(node);
 
+        // The built-in template passes its parameters on since XSLT 2.0 (section 6.6).
+        // In XSLT 1.0, only tunnel parameters go through it.
+        const isXslt1 = parseFloat(this.version || '1.0') < 2;
+        paramContext = paramContext.createTemplateScope(
+            isXslt1 ? new Map() : paramContext.passedParameters,
+            paramContext.tunnelParameters
+        );
+
         for (let i = 0; i < childNodes.length; ++i) {
             const childNode = childNodes[i];
             if (this.isTextNode(childNode)) {
@@ -1063,6 +1072,8 @@ export class Xslt {
         // Create a context for the current node to use with template selection
         const nodeContext = context.clone([currentNode], 0);
 
+        const importedContext = await this.xsltWithParam(context, template);
+
         // Select best matching template from imported stylesheets
         const selection = selectBestTemplate(
             importedTemplates,
@@ -1076,7 +1087,7 @@ export class Xslt {
             // The built-in templates are treated as if they were imported (XSLT 1.0 section 2.7).
             if (currentNode.nodeType === DOM_ELEMENT_NODE || currentNode.nodeType === DOM_DOCUMENT_NODE) {
                 const templates = this.collectTemplates(currentTemplateContext.template, currentMode);
-                await this.applyBuiltInTemplate(currentNode, templates, currentMode, context, output);
+                await this.applyBuiltInTemplate(currentNode, templates, currentMode, importedContext, output);
             } else if (this.isTextNode(currentNode)) {
                 this.copySourceText(currentNode, output);
             } else if (currentNode.nodeType === DOM_ATTRIBUTE_NODE && output) {
@@ -1084,10 +1095,6 @@ export class Xslt {
             }
             return;
         }
-
-        // Clone context and apply any with-param parameters from the apply-imports element
-        const importedContext = context.clone();
-        await this.xsltWithParam(importedContext, template);
 
         // Execute the imported template
         // Need to track this as the new current template
@@ -1158,8 +1165,7 @@ export class Xslt {
         const name = xmlGetAttribute(template, 'name');
         const top = template.ownerDocument.documentElement;
 
-        const paramContext = context.clone();
-        await this.xsltWithParam(paramContext, template);
+        const paramContext = await this.xsltWithParam(context, template);
 
         // First, check for overridden named templates from used packages
         let foundTemplate: XNode | null = null;
@@ -4475,7 +4481,15 @@ export class Xslt {
             }
         }
 
+        contextClone.globalContext = contextClone;
         await this.xsltGlobalVariables(contextClone, globalVariables, output);
+
+        // The parameters given by the user can also be parameters of the first template.
+        const initialParameters = new Map<string, NodeValue>();
+        for (const parameter of this.options.parameters) {
+            initialParameters.set(parameter.name, this.toNodeValue(parameter.value));
+        }
+        const initialContext = contextClone.createTemplateScope(initialParameters);
 
         // Now select and execute the best matching template using priority rules
         if (tree.levels.some((level) => level.templates.length > 0)) {
@@ -4534,7 +4548,7 @@ export class Xslt {
                 // Execute ONLY the selected template
                 this.firstTemplateRan = true;
                 contextClone.baseTemplateMatched = true;
-                const templateContext = contextClone.clone([rootNode], 0);
+                const templateContext = initialContext.clone([rootNode], 0);
 
                 // Track this template execution for apply-imports
                 const matchPattern = xmlGetAttribute(winner.priority.template, 'match');
@@ -4553,7 +4567,7 @@ export class Xslt {
                 // No template matched the root context.
                 // Apply the built-in template: recursively process descendants at any depth.
                 if (rootNode) {
-                    await this.applyBuiltInTemplate(rootNode, expandedTemplates, null, contextClone, output);
+                    await this.applyBuiltInTemplate(rootNode, expandedTemplates, null, initialContext, output);
                 }
             }
         }
@@ -5047,9 +5061,7 @@ export class Xslt {
         args: any[]
     ): any {
         // Create a new context for function execution with its own variable scope
-        const functionContext = context.clone();
-        // Create a new variables object to avoid modifying parent scope
-        functionContext.variables = { ...context.variables };
+        const functionContext = context.createTemplateScope();
         functionContext.findDecimalFormat = (name) => this.findDecimalFormat(functionDef, name);
 
         // Get xsl:param children to bind arguments
@@ -5311,29 +5323,47 @@ export class Xslt {
      */
     protected async xsltVariable(context: ExprContext, template: XNode, override: boolean) {
         const name = xmlGetAttribute(template, 'name');
-        const select = xmlGetAttribute(template, 'select');
 
-        let value: NodeValue;
+        // A parameter of a template only takes the values passed to it. Other variables with
+        // the same name don't replace its default value.
+        if (!override && context.passedParameters) {
+            const isTunnel = this.isYes(xmlGetAttribute(template, 'tunnel') ?? 'no');
+            const passed = (isTunnel ? context.tunnelParameters : context.passedParameters)?.get(name);
+            context.setVariable(name, passed ?? await this.computeVariable(context, template));
+            return;
+        }
+
+        const value = await this.computeVariable(context, template);
+        if (override || !context.getVariable(name)) {
+            context.setVariable(name, value);
+        }
+    }
+
+    /**
+     * Computes the value of an `xsl:variable`, `xsl:param` or `xsl:with-param`.
+     * @param context The expression context.
+     * @param template The element.
+     */
+    private async computeVariable(context: ExprContext, template: XNode): Promise<NodeValue> {
+        const name = xmlGetAttribute(template, 'name');
+        const select = xmlGetAttribute(template, 'select');
 
         const nonAttributeChildren = template.childNodes.filter((n) => n.nodeType !== DOM_ATTRIBUTE_NODE);
         if (nonAttributeChildren.length > 0) {
             const fragment = domCreateDocumentFragment(template.ownerDocument);
             await this.xsltChildNodes(context, template, fragment);
-            value = new NodeSetValue([fragment]);
-        } else if (select) {
-            value = this.xPath.xPathEval(select, context);
-        } else {
+            return new NodeSetValue([fragment]);
+        }
+        if (select) {
+            return this.xPath.xPathEval(select, context);
+        }
+        if (!this.isXsltElement(template, 'with-param')) {
             const filteredParameter = this.options.parameters.filter((p) => p.name === name);
             if (filteredParameter.length > 0) {
-                value = this.toNodeValue(filteredParameter[0].value);
-            } else {
-                value = new StringValue('');
+                return this.toNodeValue(filteredParameter[0].value);
             }
         }
-
-        if (override || !context.getVariable(name)) {
-            context.setVariable(name, value);
-        }
+        return new StringValue('');
     }
 
     /**
@@ -5777,19 +5807,24 @@ export class Xslt {
     }
 
     /**
-     * Sets parameters defined by xsl:with-param child nodes of the
-     * current template node, in the current input context. This happens
-     * before the operation specified by the current template node is
-     * executed.
-     * @param context The Expression Context.
-     * @param template The template node.
+     * Creates the context for the templates called by an instruction, with the values
+     * of its `xsl:with-param` child nodes. They are computed in the context of the
+     * instruction, so they don't see each other.
+     * @param context The context of the instruction.
+     * @param template The instruction, such as `xsl:call-template`.
+     * @returns The context to execute the templates.
      */
-    protected async xsltWithParam(context: ExprContext, template: XNode) {
+    protected async xsltWithParam(context: ExprContext, template: XNode): Promise<ExprContext> {
+        const passedParameters = new Map<string, NodeValue>();
+        const tunnelParameters = new Map(context.tunnelParameters ?? []);
         for (const childNode of template.childNodes) {
             if (childNode.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(childNode, 'with-param')) {
-                await this.xsltVariable(context, childNode, true);
+                const isTunnel = this.isYes(xmlGetAttribute(childNode, 'tunnel') ?? 'no');
+                const value = await this.computeVariable(context, childNode);
+                (isTunnel ? tunnelParameters : passedParameters).set(xmlGetAttribute(childNode, 'name'), value);
             }
         }
+        return context.createTemplateScope(passedParameters, tunnelParameters);
     }
 
     /**

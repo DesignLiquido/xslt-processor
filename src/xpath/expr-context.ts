@@ -103,6 +103,30 @@ export class ExprContext {
      */
     idIndexes: WeakMap<XNode, Map<string, XNode>>;
 
+    /**
+     * The context of the global variables, which are the only ones of other templates
+     * that a template can use. Not set while the global context itself is created.
+     */
+    globalContext?: ExprContext;
+
+    /**
+     * The context where the variables that this one doesn't have are looked for. It is the
+     * parent, except in the context of a template, where it is the global context.
+     */
+    variableParent: ExprContext | null;
+
+    /**
+     * The values given by `xsl:with-param` to the current template, by name.
+     * Not set outside templates.
+     */
+    passedParameters?: Map<string, NodeValue>;
+
+    /**
+     * The values given by `xsl:with-param` with `tunnel="yes"`, by name. They go through
+     * the templates that don't declare them (XSLT 2.0 section 10.1.2).
+     */
+    tunnelParameters?: Map<string, NodeValue>;
+
     parent: ExprContext | null;
     root: XNode;
     decimalFormatSettings: XsltDecimalFormatSettings;
@@ -191,6 +215,10 @@ export class ExprContext {
         this.currentDateTime = opt_parent?.currentDateTime ?? new Date();
 
         this.parent = opt_parent || null;
+        this.variableParent = this.parent;
+        this.globalContext = opt_parent?.globalContext;
+        this.passedParameters = opt_parent?.passedParameters;
+        this.tunnelParameters = opt_parent?.tunnelParameters;
         this.caseInsensitive = opt_caseInsensitive || false;
         this.ignoreAttributesWithoutValue = opt_ignoreAttributesWithoutValue || false;
         this.returnOnFirstMatch = opt_returnOnFirstMatch || false;
@@ -252,6 +280,26 @@ export class ExprContext {
         );
     }
 
+    /**
+     * Creates the context to execute a template or a function. It has the global variables,
+     * but not the ones of the caller, and the given parameters.
+     * @param passedParameters The values for its `xsl:param` elements.
+     * @param tunnelParameters The values for the ones with `tunnel="yes"`.
+     */
+    createTemplateScope(
+        passedParameters: Map<string, NodeValue> = new Map(),
+        tunnelParameters: Map<string, NodeValue> = new Map()
+    ): ExprContext {
+        const scope = this.clone();
+        if (this.globalContext) {
+            scope.variableParent = this.globalContext;
+            scope.variables = Object.create(this.globalContext.variables);
+        }
+        scope.passedParameters = passedParameters;
+        scope.tunnelParameters = tunnelParameters;
+        return scope;
+    }
+
     setVariable(name: string, value?: NodeValue | string) {
         if (
             value instanceof StringValue ||
@@ -284,8 +332,8 @@ export class ExprContext {
             return this.variables[name];
         }
 
-        if (this.parent) {
-            return this.parent.getVariable(name);
+        if (this.variableParent) {
+            return this.variableParent.getVariable(name);
         }
 
         return null;

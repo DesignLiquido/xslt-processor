@@ -187,7 +187,7 @@ export class NodeConverter {
         let ctx: ExprContext | undefined = exprContext;
         while (ctx) {
             contexts.push(ctx);
-            ctx = ctx.parent;
+            ctx = ctx.variableParent;
         }
 
         for (let i = contexts.length - 1; i >= 0; i--) {
