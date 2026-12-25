@@ -506,6 +506,74 @@ export function nodeMatchesPattern(
 }
 
 /**
+ * Orders template rules from the one that is chosen first to the one chosen last:
+ * by import precedence, by priority, and then the last one in the stylesheet.
+ */
+function compareTemplateRules(a: TemplatePriorityInterface, b: TemplatePriorityInterface): number {
+    return b.importPrecedence - a.importPrecedence ||
+        b.effectivePriority - a.effectivePriority ||
+        b.documentOrder - a.documentOrder;
+}
+
+/**
+ * Finds the template rules that match the current node of a context.
+ *
+ * @returns The rules, from the one that is chosen first to the one chosen last
+ */
+function findMatchingRules(
+    templates: TemplatePriorityInterface[],
+    context: ExprContext,
+    matchResolver: MatchResolver,
+    xPath: XPath,
+    warn: (...args: any[]) => void
+): TemplatePriorityInterface[] {
+    const currentNode = context.nodeList[context.position];
+    return templates
+        .filter((t) => {
+            try {
+                return nodeMatchesPattern(currentNode, t.matchPattern, context, matchResolver, xPath);
+            } catch (e) {
+                // If pattern matching fails, skip this template
+                warn(`Failed to match pattern "${t.matchPattern}":`, e);
+                return false;
+            }
+        })
+        .sort(compareTemplateRules);
+}
+
+/**
+ * Finds the template rules that `xsl:next-match` has to choose from: the ones that come
+ * after the current rule, among all that match the node (XSLT 2.0 section 6.7).
+ *
+ * The alternatives of a pattern are separate rules, so the same template may run again for
+ * another alternative. If it has a `priority` attribute, it is only one rule.
+ *
+ * @param templates The template rules, in the current mode
+ * @param currentRule The current template rule
+ * @param context The expression context for matching
+ * @param matchResolver The match resolver for testing patterns
+ * @param xPath The XPath instance for parsing
+ * @returns The rules, all of them matching the node
+ */
+export function findNextRules(
+    templates: TemplatePriorityInterface[],
+    currentRule: TemplatePriorityInterface,
+    context: ExprContext,
+    matchResolver: MatchResolver,
+    xPath: XPath,
+    warningsCallback?: (...args: any[]) => void
+): TemplatePriorityInterface[] {
+    const matching = findMatchingRules(templates, context, matchResolver, xPath, warningsCallback ?? console.warn);
+    const index = matching.findIndex(
+        (t) => t.template === currentRule.template && t.documentOrder === currentRule.documentOrder
+    );
+    const next = index >= 0
+        ? matching.slice(index + 1)
+        : matching.filter((t) => compareTemplateRules(currentRule, t) < 0);
+    return next.filter((t) => t.template !== currentRule.template || t.explicitPriority === null);
+}
+
+/**
  * Select the best matching template from a list of templates.
  *
  * Selection rules (XSLT 3.0 spec section 6.4):
@@ -527,20 +595,7 @@ export function selectBestTemplate(
     warningsCallback?: (...args: any[]) => void
 ): TemplateSelectionResultInterface {
     const warn = warningsCallback ?? console.warn;
-    // 1. Filter to templates that match the current node
-    const matching: TemplatePriorityInterface[] = [];
-    const currentNode = context.nodeList[context.position];
-
-    for (const t of templates) {
-        try {
-            if (nodeMatchesPattern(currentNode, t.matchPattern, context, matchResolver, xPath)) {
-                matching.push(t);
-            }
-        } catch (e) {
-            // If pattern matching fails, skip this template
-            warn(`Failed to match pattern "${t.matchPattern}":`, e);
-        }
-    }
+    const matching = findMatchingRules(templates, context, matchResolver, xPath, warn);
 
     if (matching.length === 0) {
         return {
@@ -550,21 +605,7 @@ export function selectBestTemplate(
         };
     }
 
-    // 2. Sort by: importPrecedence DESC, effectivePriority DESC, documentOrder DESC
-    matching.sort((a, b) => {
-        // Higher import precedence wins
-        if (a.importPrecedence !== b.importPrecedence) {
-            return b.importPrecedence - a.importPrecedence;
-        }
-        // Higher priority wins
-        if (a.effectivePriority !== b.effectivePriority) {
-            return b.effectivePriority - a.effectivePriority;
-        }
-        // Later document order wins (last template wins)
-        return b.documentOrder - a.documentOrder;
-    });
-
-    // 3. Detect conflicts - templates with same import precedence and priority
+    // Detect conflicts - templates with same import precedence and priority
     const winner = matching[0];
     const conflicts = matching.filter(t => t.importPrecedence === winner.importPrecedence &&
         t.effectivePriority === winner.effectivePriority
@@ -572,6 +613,7 @@ export function selectBestTemplate(
 
     return {
         selectedTemplate: winner.template,
+        selectedRule: winner,
         hasConflict: conflicts.length > 1,
         conflictingTemplates: conflicts.length > 1 ? conflicts : [],
         originalComponent: winner.originalComponent

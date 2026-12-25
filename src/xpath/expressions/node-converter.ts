@@ -392,7 +392,7 @@ export class NodeConverter {
         functions['element-available'] = (_context: XPathContext, elementName: any) => {
             const name = String(elementName);
 
-            // List of supported XSLT 1.0 elements
+            // Supported XSLT 1.0 elements, and some of the later ones
             const xsltElements = [
                 'xsl:apply-imports',
                 'xsl:apply-templates',
@@ -413,6 +413,7 @@ export class NodeConverter {
                 'xsl:key',
                 'xsl:message',
                 'xsl:namespace-alias',
+                'xsl:next-match',
                 'xsl:number',
                 'xsl:otherwise',
                 'xsl:output',

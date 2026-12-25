@@ -61,6 +61,7 @@ import {
 import {
     collectAndExpandTemplates,
     nodeMatchesPattern,
+    findNextRules,
     selectBestTemplate,
     emitConflictWarning
 } from './functions';
@@ -71,7 +72,7 @@ import {
     AccumulatorState,
     AccumulatorRegistry
 } from './xslt-accumulator';
-import { TemplatePriorityInterface } from './template-mechanics';
+import { TemplatePriorityInterface, TemplateSelectionResultInterface } from './template-mechanics';
 import { resolveUri } from './uri';
 import { classifyFormatCharacters, formatNumberWithToken, NumberFormatOptions } from './numbering';
 
@@ -110,10 +111,12 @@ interface StylesheetTree {
 interface CurrentTemplateContext {
     /** The template XNode being executed */
     template: XNode;
-    /** Mode of the template (null for default mode) */
+    /** The template rule, which is one alternative of the match pattern of the template */
+    rule: TemplatePriorityInterface;
+    /** The current mode (null for default mode) */
     mode: string | null;
-    /** Match pattern of the template */
-    match: string | null;
+    /** The node for which the template was chosen */
+    node: XNode;
 }
 
 interface WhitespacePattern {
@@ -597,6 +600,9 @@ export class Xslt {
                 case 'on-non-empty':
                     // xsl:on-non-empty is handled inside sequence-generating instructions.
                     throw new Error(`<xsl:on-non-empty> must be a child of a sequence-generating instruction like <xsl:for-each>, <xsl:for-each-group>, or <xsl:apply-templates>.`);
+                case 'next-match':
+                    await this.xsltNextMatch(context, template, output);
+                    break;
                 case 'number':
                     this.xsltNumber(context, template, output);
                     break;
@@ -807,32 +813,13 @@ export class Xslt {
                 );
 
                 if (textSelection.selectedTemplate) {
-                    // Execute the matching template for this text node
-                    const matchPattern = xmlGetAttribute(textSelection.selectedTemplate, 'match');
-                    const modeAttr = xmlGetAttribute(textSelection.selectedTemplate, 'mode');
-
-                    this.currentTemplateStack.push({
-                        template: textSelection.selectedTemplate,
-                        mode: modeAttr || effectiveMode,
-                        match: matchPattern
-                    });
-
-                    const previousOverrideContext = this.currentOverrideContext;
-                    const overrideContext = textSelection.originalComponent || (textSelection.selectedTemplate as any).__originalComponent;
-                    if (overrideContext) {
-                        this.currentOverrideContext = overrideContext;
-                    }
-
-                    try {
-                        await this.xsltChildNodes(
-                            this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
-                            textSelection.selectedTemplate,
-                            output
-                        );
-                    } finally {
-                        this.currentTemplateStack.pop();
-                        this.currentOverrideContext = previousOverrideContext;
-                    }
+                    await this.executeTemplateRule(
+                        textSelection,
+                        effectiveMode,
+                        currentNode,
+                        this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
+                        output
+                    );
                 } else {
                     // No matching template - use built-in behavior (copy text)
                     this.copySourceText(currentNode, output);
@@ -863,33 +850,13 @@ export class Xslt {
                 // We directly execute the template children here, bypassing xsltTemplate's
                 // own matching logic since we've already determined this is the best match.
                 if (selection.selectedTemplate) {
-                    // Track the executing template for apply-imports
-                    const matchPattern = xmlGetAttribute(selection.selectedTemplate, 'match');
-                    const modeAttr = xmlGetAttribute(selection.selectedTemplate, 'mode');
-
-                    this.currentTemplateStack.push({
-                        template: selection.selectedTemplate,
-                        mode: modeAttr || effectiveMode,
-                        match: matchPattern
-                    });
-
-                    // Set override context if this is an overridden template
-                    const previousOverrideContext = this.currentOverrideContext;
-                    const overrideContext = selection.originalComponent || (selection.selectedTemplate as any).__originalComponent;
-                    if (overrideContext) {
-                        this.currentOverrideContext = overrideContext;
-                    }
-
-                    try {
-                        await this.xsltChildNodes(
-                            this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
-                            selection.selectedTemplate,
-                            output
-                        );
-                    } finally {
-                        this.currentTemplateStack.pop();
-                        this.currentOverrideContext = previousOverrideContext;
-                    }
+                    await this.executeTemplateRule(
+                        selection,
+                        effectiveMode,
+                        currentNode,
+                        this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
+                        output
+                    );
                 } else {
                     // No matching template found - apply built-in template for elements
                     // The built-in template for elements recursively applies templates to children
@@ -983,26 +950,13 @@ export class Xslt {
                     this.warningsCallback
                 );
                 if (textSelection.selectedTemplate) {
-                    const previousOverrideContext = this.currentOverrideContext;
-                    const overrideContext = textSelection.originalComponent || (textSelection.selectedTemplate as any).__originalComponent;
-                    if (overrideContext) {
-                        this.currentOverrideContext = overrideContext;
-                    }
-                    this.currentTemplateStack.push({
-                        template: textSelection.selectedTemplate,
-                        mode: xmlGetAttribute(textSelection.selectedTemplate, 'mode') || mode,
-                        match: xmlGetAttribute(textSelection.selectedTemplate, 'match')
-                    });
-                    try {
-                        await this.xsltChildNodes(
-                            this.createTemplateContext(paramContext, childNodes, i),
-                            textSelection.selectedTemplate,
-                            output
-                        );
-                    } finally {
-                        this.currentTemplateStack.pop();
-                        this.currentOverrideContext = previousOverrideContext;
-                    }
+                    await this.executeTemplateRule(
+                        textSelection,
+                        mode,
+                        childNode,
+                        this.createTemplateContext(paramContext, childNodes, i),
+                        output
+                    );
                 } else {
                     // Built-in text template: copy text
                     this.copySourceText(childNode, output);
@@ -1022,31 +976,13 @@ export class Xslt {
                     emitConflictWarning(childSelection, childNode, this.warningsCallback);
                 }
                 if (childSelection.selectedTemplate) {
-                    const childMatchPattern = xmlGetAttribute(childSelection.selectedTemplate, 'match');
-                    const childModeAttr = xmlGetAttribute(childSelection.selectedTemplate, 'mode');
-
-                    this.currentTemplateStack.push({
-                        template: childSelection.selectedTemplate,
-                        mode: childModeAttr || mode,
-                        match: childMatchPattern
-                    });
-
-                    const previousOverrideContext = this.currentOverrideContext;
-                    const overrideContext = childSelection.originalComponent || (childSelection.selectedTemplate as any).__originalComponent;
-                    if (overrideContext) {
-                        this.currentOverrideContext = overrideContext;
-                    }
-
-                    try {
-                        await this.xsltChildNodes(
-                            this.createTemplateContext(paramContext, childNodes, i),
-                            childSelection.selectedTemplate,
-                            output
-                        );
-                    } finally {
-                        this.currentTemplateStack.pop();
-                        this.currentOverrideContext = previousOverrideContext;
-                    }
+                    await this.executeTemplateRule(
+                        childSelection,
+                        mode,
+                        childNode,
+                        this.createTemplateContext(paramContext, childNodes, i),
+                        output
+                    );
                 } else if (childNode.nodeType === DOM_ELEMENT_NODE) {
                     // Recursively apply built-in template
                     await this.applyBuiltInTemplate(childNode, expandedTemplates, mode, paramContext, output);
@@ -1102,40 +1038,112 @@ export class Xslt {
             this.warningsCallback
         );
 
-        if (!selection.selectedTemplate) {
+        if (selection.selectedTemplate) {
+            await this.executeTemplateRule(selection, currentMode, currentNode, importedContext, output);
+        } else {
             // The built-in templates are treated as if they were imported (XSLT 1.0 section 2.7).
-            if (currentNode.nodeType === DOM_ELEMENT_NODE || currentNode.nodeType === DOM_DOCUMENT_NODE) {
-                const templates = this.collectTemplates(currentTemplateContext.template, currentMode);
-                await this.applyBuiltInTemplate(currentNode, templates, currentMode, importedContext, output);
-            } else if (this.isTextNode(currentNode)) {
-                this.copySourceText(currentNode, output);
-            } else if (currentNode.nodeType === DOM_ATTRIBUTE_NODE && output) {
-                this.appendText(currentNode.nodeValue, output);
-            }
-            return;
+            const templates = this.collectTemplates(currentTemplateContext.template, currentMode);
+            await this.executeBuiltInRule(currentNode, templates, currentMode, importedContext, output);
+        }
+    }
+
+    /**
+     * Implements `xsl:next-match` (XSLT 2.0 section 6.7).
+     * Applies to the current node the template rule that would have been chosen if the
+     * current one, and those that come before it, didn't exist.
+     * @param context The Expression Context.
+     * @param template The next-match template node.
+     * @param output The output node.
+     */
+    protected async xsltNextMatch(context: ExprContext, template: XNode, output?: XNode) {
+        const current = this.currentTemplateStack[this.currentTemplateStack.length - 1];
+        const currentNode = context.nodeList[context.position];
+        // Instructions such as `xsl:for-each` change the current node, and leave no current rule.
+        if (!current || current.node !== currentNode) {
+            throw new Error(
+                'XTDE0560: <xsl:next-match> can only be used within a template, for the node that the template matched.'
+            );
         }
 
-        // Execute the imported template
-        // Need to track this as the new current template
-        const matchPattern = xmlGetAttribute(selection.selectedTemplate, 'match');
-        const modeAttr = xmlGetAttribute(selection.selectedTemplate, 'mode');
-        this.currentTemplateStack.push({
-            template: selection.selectedTemplate,
-            mode: modeAttr || currentMode,
-            match: matchPattern
-        });
+        const templates = this.collectTemplates(current.template, current.mode)
+            .concat(this.collectAcceptedTemplates(current.mode));
+        const nextRules = findNextRules(
+            templates,
+            current.rule,
+            context.clone([currentNode], 0),
+            this.matchResolver,
+            this.xPath,
+            this.warningsCallback
+        );
+        const nextContext = await this.xsltWithParam(context, template);
 
+        if (nextRules.length > 0) {
+            const [rule] = nextRules;
+            const selection = {
+                selectedTemplate: rule.template,
+                selectedRule: rule,
+                originalComponent: rule.originalComponent
+            };
+            await this.executeTemplateRule(selection, current.mode, currentNode, nextContext, output);
+        } else {
+            await this.executeBuiltInRule(currentNode, templates, current.mode, nextContext, output);
+        }
+    }
+
+    /**
+     * Executes the template chosen for a node, which becomes the current template rule.
+     * @param selection The chosen template.
+     * @param mode The current mode.
+     * @param node The node.
+     * @param context The context to execute the template in.
+     * @param output The output node.
+     */
+    private async executeTemplateRule(
+        selection: Pick<TemplateSelectionResultInterface, 'selectedTemplate' | 'selectedRule' | 'originalComponent'>,
+        mode: string | null,
+        node: XNode,
+        context: ExprContext,
+        output?: XNode
+    ): Promise<void> {
+        const template = selection.selectedTemplate;
+        this.currentTemplateStack.push({ template, rule: selection.selectedRule, mode, node });
+
+        // Set override context if this is an overridden template
         const previousOverrideContext = this.currentOverrideContext;
-        const overrideContext = selection.originalComponent || (selection.selectedTemplate as any).__originalComponent;
+        const overrideContext = selection.originalComponent || (template as any).__originalComponent;
         if (overrideContext) {
             this.currentOverrideContext = overrideContext;
         }
 
         try {
-            await this.xsltChildNodes(importedContext, selection.selectedTemplate, output);
+            await this.xsltChildNodes(context, template, output);
         } finally {
             this.currentTemplateStack.pop();
             this.currentOverrideContext = previousOverrideContext;
+        }
+    }
+
+    /**
+     * Executes the built-in template of a node, for `xsl:apply-imports` and `xsl:next-match`.
+     * @param node The node.
+     * @param templates The template rules to apply to its children.
+     * @param mode The current mode.
+     * @param context The context, with the parameters to pass on.
+     * @param output The output node.
+     */
+    private async executeBuiltInRule(
+        node: XNode,
+        templates: TemplatePriorityInterface[],
+        mode: string | null,
+        context: ExprContext,
+        output?: XNode
+    ): Promise<void> {
+        if (node.nodeType === DOM_ELEMENT_NODE || node.nodeType === DOM_DOCUMENT_NODE) {
+            await this.applyBuiltInTemplate(node, templates, mode, context, output);
+        } else if (this.isTextNode(node)) {
+            this.copySourceText(node, output);
+        } else if (node.nodeType === DOM_ATTRIBUTE_NODE && output) {
+            this.appendText(node.nodeValue, output);
         }
     }
 
@@ -4417,19 +4425,13 @@ export class Xslt {
                 contextClone.baseTemplateMatched = true;
                 const templateContext = initialContext.clone([rootNode], 0);
 
-                // Track this template execution for apply-imports
-                const matchPattern = xmlGetAttribute(winner.priority.template, 'match');
-                const modeAttr = xmlGetAttribute(winner.priority.template, 'mode');
-
-                this.currentTemplateStack.push({
-                    template: winner.priority.template,
-                    mode: modeAttr || null,
-                    match: matchPattern
-                });
-
-                await this.xsltChildNodes(templateContext, winner.priority.template, output);
-
-                this.currentTemplateStack.pop();
+                await this.executeTemplateRule(
+                    { selectedTemplate: winner.priority.template, selectedRule: winner.priority },
+                    null,
+                    rootNode,
+                    templateContext,
+                    output
+                );
             } else {
                 // No template matched the root context.
                 // Apply the built-in template: recursively process descendants at any depth.

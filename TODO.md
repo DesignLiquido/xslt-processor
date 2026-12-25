@@ -20,7 +20,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### Missing instructions and declarations
 
-- [ ] `xsl:next-match`
 - [ ] `xsl:character-map` and `xsl:output-character`
 - [ ] `xsl:import-schema`, and schema awareness in general
 

@@ -55,6 +55,7 @@ XSLT 2.0 (published 2007) is a major upgrade from XSLT 1.0, introducing:
 | `xsl:result-document` | ✅ Complete | Multiple output document support |
 | `xsl:perform-sort` | ✅ Complete | Standalone sequence sorting |
 | `xsl:namespace` | ✅ Complete | Dynamic namespace node creation |
+| `xsl:next-match` | ✅ Complete | Applies the next template that matches the same node |
 
 ---
 
@@ -281,6 +282,25 @@ Create a namespace node in the output.
 - If `select` is not provided, namespace URI comes from child content
 - Empty `name` creates a default namespace
 - Must be used within an element constructor
+
+---
+
+### xsl:next-match ✅
+
+Applies to the current node the template that would have been chosen if the current one didn't exist: the next one by import precedence, by priority, and by position in the stylesheet. If there is none, the built-in template is used.
+
+```xml
+<xsl:template match="note">
+  <p><xsl:apply-templates/></p>
+</xsl:template>
+
+<!-- Has a higher priority, because of the predicate -->
+<xsl:template match="note[@important]">
+  <div class="important"><xsl:next-match/></div>
+</xsl:template>
+```
+
+Parameters are passed with `xsl:with-param`. Inside `xsl:for-each` and other instructions that change the current node, it is an error (XTDE0560).
 
 ---
 

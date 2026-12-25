@@ -98,6 +98,14 @@ describe('xsl:apply-imports', () => {
         expect(await transform(main, files)).toBe('<m>X</m>');
     });
 
+    it('should keep the current mode in a template for all modes', async () => {
+        const files = { 'a.xsl': '<xsl:template match="i" mode="q">Q</xsl:template>' };
+        const main = '<xsl:import href="a.xsl"/>' +
+            '<xsl:template match="/"><xsl:apply-templates select="//i" mode="q"/></xsl:template>' +
+            '<xsl:template match="i" mode="#all"><m><xsl:apply-imports/></m></xsl:template>';
+        expect(await transform(main, files)).toBe('<m>Q</m>');
+    });
+
     it('should pass parameters through with-param', async () => {
         const files = {
             'a.xsl': '<xsl:template match="i"><xsl:param name="p"/><xsl:value-of select="$p"/></xsl:template>'
