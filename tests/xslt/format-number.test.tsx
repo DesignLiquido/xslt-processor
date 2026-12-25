@@ -227,24 +227,92 @@ describe('format-number', () => {
             assert.equal(await xslt.xsltProcess(xmlParser.xmlParse('<root><item/></root>'), main), '<o>1.234,50</o>');
         });
 
-        it('uses the default format, with a warning, when the prefix cannot be resolved', async () => {
+        it('finds the formats of a used package from the match patterns of its templates', async () => {
             const xmlParser = new XmlParser();
             const xslt = new Xslt();
-            const warnings: string[] = [];
-            xslt.warningsCallback = (message) => warnings.push(message);
-            const stylesheet = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:a="urn:a">
-                <xsl:decimal-format name="a:f" decimal-separator=","/>
-                <xsl:template match="/"><xsl:choose>
-                    <xsl:when xmlns:w="urn:a" test="format-number(1.5, '0.0', 'w:f') = '1.5'">default</xsl:when>
-                </xsl:choose></xsl:template>
-            </xsl:stylesheet>`;
-            assert.equal(await xslt.xsltProcess(xmlParser.xmlParse('<r/>'), xmlParser.xmlParse(stylesheet)), 'default');
-            assert.deepEqual(warnings, ['XSLT Warning: format-number() uses the default format: "w:f" was not found.']);
+            const pkg = (name: string, content: string) => xmlParser.xmlParse(
+                `<xsl:package version="3.0" name="${name}" package-version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</xsl:package>`
+            );
+            xslt.setPackageLoader(async () => pkg('library', eu +
+                '<xsl:expose component="template" names="*" visibility="public"/>' +
+                `<xsl:template match="item[format-number(., '0,0', 'eu') = '1,5']" name="item">found</xsl:template>`
+            ));
+            const main = pkg('main', '<xsl:use-package name="library" package-version="1.0"><xsl:accept component="template" names="*" visibility="public"/></xsl:use-package>' +
+                '<xsl:template match="/"><o><xsl:apply-templates select="root/item"/></o></xsl:template>');
+            const xml = xmlParser.xmlParse('<root><item>1.5</item></root>');
+            assert.equal(await xslt.xsltProcess(xml, main), '<o>found</o>');
+            assert.equal(await xslt.xsltProcess(xml, main), '<o>found</o>');
+        });
+
+        describe('with a prefix declared on the element with the expression', () => {
+            const format = '<xsl:decimal-format name="a:f" decimal-separator=","/>';
+            const call = `format-number(1.5, '0,0', 'w:f')`;
+
+            it('works in xsl:with-param', async () => {
+                assert.equal(
+                    await run(format + '<xsl:template name="t"><xsl:param name="p"/><o><xsl:value-of select="$p"/></o></xsl:template>' +
+                        `<xsl:template match="/"><xsl:call-template name="t"><xsl:with-param xmlns:w="urn:a" name="p" select="${call}"/></xsl:call-template></xsl:template>`),
+                    '<o>1,5</o>'
+                );
+            });
+
+            it('works in xsl:sequence, in a function', async () => {
+                assert.equal(
+                    await run(format + `<xsl:function name="b:f"><xsl:sequence xmlns:w="urn:a" select="${call}"/></xsl:function>` + main('b:f()'), {}, '2.0'),
+                    '<o>1,5</o>'
+                );
+            });
+
+            it('works in xsl:when', async () => {
+                assert.equal(
+                    await run(format + `<xsl:template match="/"><o><xsl:choose><xsl:when xmlns:w="urn:a" test="${call} = '1,5'">yes</xsl:when>` +
+                        '<xsl:otherwise>no</xsl:otherwise></xsl:choose></o></xsl:template>'),
+                    '<o>yes</o>'
+                );
+            });
+
+            it('works in match patterns, also in an imported stylesheet', async () => {
+                const template = `<xsl:template xmlns:w="urn:a" match="item[${call} = '1,5']">yes</xsl:template>`;
+                const root = '<xsl:template match="/"><o><xsl:apply-templates select="root/item"/></o></xsl:template>';
+                assert.equal(await run(format + template + root), '<o>yesyes</o>');
+                assert.equal(
+                    await run('<xsl:import href="imported.xsl"/>' + root, { 'imported.xsl': format + template }),
+                    '<o>yesyes</o>'
+                );
+            });
+        });
+
+        it('accepts names with a namespace URI (XSLT 3.0)', async () => {
+            assert.equal(
+                await run('<xsl:decimal-format name="a:f" decimal-separator=","/>' + main(`format-number(1.5, '0,0', 'Q{urn:a}f')`), {}, '3.0'),
+                '<o>1,5</o>'
+            );
+            assert.equal(await run(eu + main(`format-number(1.5, '0,0', 'Q{}eu')`), {}, '3.0'), '<o>1,5</o>');
+            assert.equal(
+                await run('<xsl:decimal-format name="Q{urn:a}f" decimal-separator=","/>' + main(`format-number(1.5, '0,0', 'a:f')`), {}, '3.0'),
+                '<o>1,5</o>'
+            );
+        });
+
+        it('forgets the formats when the same Xslt instance runs another stylesheet', async () => {
+            const xmlParser = new XmlParser();
+            const xslt = new Xslt();
+            const process = (body: string) => xslt.xsltProcess(xmlParser.xmlParse('<r/>'), xmlParser.xmlParse(
+                `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${body}</xsl:stylesheet>`
+            ));
+            const minus = `format-number(-1.5, '0.0')`;
+            assert.equal(await process(eu + '<xsl:decimal-format minus-sign="~"/>' + main(minus, euCall)), '<o>~1.5|1.234,50</o>');
+            assert.equal(await process('<xsl:decimal-format NaN="none"/>' + main(minus)), '<o>-1.5</o>');
+            await assert.rejects(process(main(euCall)), /no <xsl:decimal-format> named "eu"/);
         });
 
         it('rejects a name that is not declared', async () => {
             await assert.rejects(run(eu + main(`format-number(1.5, '0.0', 'us')`)), /no <xsl:decimal-format> named "us"/);
-            await assert.rejects(run('<xsl:decimal-format name="x:f"/>' + main(defaultCall)), /the prefix of "x:f" is not declared/);
+            await assert.rejects(run(eu + main(`format-number(1.5, '0.0', 'a:us')`)), /no <xsl:decimal-format> named "a:us"/);
+        });
+
+        it('rejects a name without a prefix for a format with a namespace', async () => {
+            await assert.rejects(run('<xsl:decimal-format name="a:f"/>' + main(`format-number(1.5, '0.0', 'f')`)), /named "f"/);
         });
 
         it('uses the default format for an empty sequence in XSLT 3.0', async () => {

@@ -306,7 +306,8 @@ export class NodeConverter {
         // format-number() function - XSLT specific
         // Signature: format-number(context, number, format, decimalFormatName?)
         functions['format-number'] = (_context: XPathContext, number: any, format: any, decimalFormatName?: any) => {
-            const settings = this.findDecimalFormat(exprContext, decimalFormatName);
+            const settings = exprContext.findDecimalFormat?.(this.toXPathString(decimalFormatName))
+                ?? exprContext.decimalFormatSettings;
             return this.formatXsltNumberPicture(
                 this.toXPathNumber(number, exprContext.xsltVersion),
                 this.toXPathString(format),
@@ -588,21 +589,6 @@ export class NodeConverter {
             return /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(text) ? Number(text) : NaN;
         }
         return /^-?(\d+(\.\d*)?|\.\d+)$/.test(text) ? Number(text) : NaN;
-    }
-
-    /**
-     * Finds the decimal format named by the third argument of format-number().
-     * Without a name, it is the default one.
-     */
-    private findDecimalFormat(exprContext: ExprContext, decimalFormatName?: any): XsltDecimalFormatSettings {
-        // XSLT 3.0 also accepts an empty sequence for the default format.
-        const isEmpty = Array.isArray(decimalFormatName) && decimalFormatName.length === 0;
-        if (decimalFormatName === undefined || (isEmpty && exprContext.xsltVersion === '3.0')) {
-            return exprContext.decimalFormatSettings;
-        }
-
-        return exprContext.findNamedDecimalFormat?.(this.toXPathString(decimalFormatName))
-            ?? exprContext.decimalFormatSettings;
     }
 
     /**

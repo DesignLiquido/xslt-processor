@@ -13,22 +13,6 @@ import { XsltDecimalFormatSettings } from '../xslt/types';
 import { NodeValue } from './values';
 
 /**
- * The decimal format used where `xsl:decimal-format` doesn't say otherwise.
- */
-export const DEFAULT_DECIMAL_FORMAT: XsltDecimalFormatSettings = {
-    decimalSeparator: '.',
-    groupingSeparator: ',',
-    infinity: 'Infinity',
-    minusSign: '-',
-    naN: 'NaN',
-    percent: '%',
-    perMille: '‰',
-    zeroDigit: '0',
-    digit: '#',
-    patternSeparator: ';'
-};
-
-/**
  * XPath expression evaluation context. An XPath context consists of a
  * DOM node, a list of DOM nodes that contains this node, a number
  * that represents the position of the single node in the list, and a
@@ -124,10 +108,10 @@ export class ExprContext {
     decimalFormatSettings: XsltDecimalFormatSettings;
 
     /**
-     * Finds the `xsl:decimal-format` with a name, as seen from the instruction being processed.
-     * Gives `undefined` if the default format should be used instead.
+     * Finds an `xsl:decimal-format` as seen from the instruction being processed.
+     * An empty name is the one of the default format.
      */
-    findNamedDecimalFormat?: (name: string) => XsltDecimalFormatSettings | undefined;
+    findDecimalFormat?: (name: string) => XsltDecimalFormatSettings | undefined;
 
     inApplyTemplates: boolean;
     baseTemplateMatched: boolean;
@@ -211,12 +195,23 @@ export class ExprContext {
         this.ignoreAttributesWithoutValue = opt_ignoreAttributesWithoutValue || false;
         this.returnOnFirstMatch = opt_returnOnFirstMatch || false;
         this.ignoreNonElementNodesForNTA = opt_ignoreNonElementNodesForNTA || false;
+        this.findDecimalFormat = opt_parent?.findDecimalFormat;
         this.inApplyTemplates = false;
         this.baseTemplateMatched = false;
         this.warningsCallback = opt_warningsCallback ?? opt_parent?.warningsCallback;
 
-        this.decimalFormatSettings = opt_decimalFormatSettings || { ...DEFAULT_DECIMAL_FORMAT };
-        this.findNamedDecimalFormat = opt_parent?.findNamedDecimalFormat;
+        this.decimalFormatSettings = opt_decimalFormatSettings || {
+            decimalSeparator: '.',
+            groupingSeparator: ',',
+            infinity: 'Infinity',
+            minusSign: '-',
+            naN: 'NaN',
+            percent: '%',
+            perMille: '‰',
+            zeroDigit: '0',
+            digit: '#',
+            patternSeparator: ';'
+        };
 
         if (opt_parent) {
             this.root = opt_parent.root;
