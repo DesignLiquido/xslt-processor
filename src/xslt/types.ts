@@ -39,6 +39,11 @@ export type XsltOptions = {
     parameters?: XsltParameter[],
     fetchFunction?: (uri: string) => Promise<string>,
     /**
+     * The location of the main stylesheet. The `href` of its `xsl:import` and `xsl:include`
+     * is resolved against it. Without it, they are given to `fetchFunction` as they are written.
+     */
+    stylesheetUri?: string,
+    /**
      * Loader used by the `document()` XPath function (XSLT 1.0 Section 12.1) to
      * resolve external document URIs. Takes the URI referenced by `document()`
      * and returns the parsed document as an `XNode`, or `null`/`undefined` if it

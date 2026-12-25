@@ -1589,7 +1589,7 @@ describe('LMHT', () => {
         );
 
         // `indent="yes"` is declared in the stylesheet's `<xsl:output>`, so the result is pretty-printed.
-        const expectedOutString = `<html>\n  <head>\n    <title>Teste</title>\n  </head>\n  <body>Teste</body>\n</html>`;
+        const expectedOutString = `<html>\n  <head>\n    <meta charset="UTF-8">\n    <title>Teste</title>\n  </head>\n  <body>Teste</body>\n</html>`;
 
         const xsltClass = new Xslt();
         const xmlParser = new XmlParser();
@@ -1624,6 +1624,7 @@ describe('LMHT', () => {
         const expectedOutString =
             `<html>\n` +
             `  <head>\n` +
+            `    <meta charset="UTF-8">\n` +
             `    <meta name="description" content="LMHT">\n` +
             `    <meta name="keywords" content="HTML, LMHT, Desenvolvimento, Web">\n` +
             `    <meta name="author" content="Leonel Sanches da Silva">\n` +
