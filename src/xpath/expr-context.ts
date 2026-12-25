@@ -13,6 +13,22 @@ import { XsltDecimalFormatSettings } from '../xslt/types';
 import { NodeValue } from './values';
 
 /**
+ * The decimal format used where `xsl:decimal-format` doesn't say otherwise.
+ */
+export const DEFAULT_DECIMAL_FORMAT: XsltDecimalFormatSettings = {
+    decimalSeparator: '.',
+    groupingSeparator: ',',
+    infinity: 'Infinity',
+    minusSign: '-',
+    naN: 'NaN',
+    percent: '%',
+    perMille: '‰',
+    zeroDigit: '0',
+    digit: '#',
+    patternSeparator: ';'
+};
+
+/**
  * XPath expression evaluation context. An XPath context consists of a
  * DOM node, a list of DOM nodes that contains this node, a number
  * that represents the position of the single node in the list, and a
@@ -107,6 +123,12 @@ export class ExprContext {
     root: XNode;
     decimalFormatSettings: XsltDecimalFormatSettings;
 
+    /**
+     * The `xsl:decimal-format` declarations with a name, by expanded name (`{uri}local`,
+     * or just `local` without a prefix). Shared by the contexts of a transformation.
+     */
+    namedDecimalFormats: Map<string, XsltDecimalFormatSettings>;
+
     inApplyTemplates: boolean;
     baseTemplateMatched: boolean;
 
@@ -193,18 +215,8 @@ export class ExprContext {
         this.baseTemplateMatched = false;
         this.warningsCallback = opt_warningsCallback ?? opt_parent?.warningsCallback;
 
-        this.decimalFormatSettings = opt_decimalFormatSettings || {
-            decimalSeparator: '.',
-            groupingSeparator: ',',
-            infinity: 'Infinity',
-            minusSign: '-',
-            naN: 'NaN',
-            percent: '%',
-            perMille: '‰',
-            zeroDigit: '0',
-            digit: '#',
-            patternSeparator: ';'
-        };
+        this.decimalFormatSettings = opt_decimalFormatSettings || { ...DEFAULT_DECIMAL_FORMAT };
+        this.namedDecimalFormats = opt_parent?.namedDecimalFormats ?? new Map();
 
         if (opt_parent) {
             this.root = opt_parent.root;

@@ -26,6 +26,7 @@ import {
     xmlValueLegacyBehavior
 } from '../dom';
 import { ExprContext, XPath, MatchResolver } from '../xpath';
+import { DEFAULT_DECIMAL_FORMAT } from '../xpath/expr-context';
 
 import {
     DOM_ATTRIBUTE_NODE,
@@ -316,18 +317,7 @@ export class Xslt {
         this.attributeSets = new Map();
         this.userDefinedFunctions = new Map();
         this.resultDocuments = new Map();
-        this.decimalFormatSettings = {
-            decimalSeparator: '.',
-            groupingSeparator: ',',
-            infinity: 'Infinity',
-            minusSign: '-',
-            naN: 'NaN',
-            percent: '%',
-            perMille: '‰',
-            zeroDigit: '0',
-            digit: '#',
-            patternSeparator: ';'
-        };
+        this.decimalFormatSettings = { ...DEFAULT_DECIMAL_FORMAT };
         this.firstTemplateRan = false;
         this.forwardsCompatible = false;
         this.warningsCallback = console.warn.bind(console);
@@ -1398,7 +1388,8 @@ export class Xslt {
 
     /**
      * Implements `xsl:decimal-format`, registering the settings in this instance
-     * and the current context.
+     * and the current context. A declaration with a name only registers a format to be
+     * selected by the third argument of `format-number()`.
      * @param context The Expression Context.
      * @param template The template.
      */
@@ -1414,19 +1405,40 @@ export class Xslt {
         const zeroDigit = xmlGetAttribute(template, 'zero-digit');
         const digit = xmlGetAttribute(template, 'digit');
         const patternSeparator = xmlGetAttribute(template, 'pattern-separator');
-        this.decimalFormatSettings = {
-            name: name || this.decimalFormatSettings.name,
-            decimalSeparator: decimalSeparator || this.decimalFormatSettings.decimalSeparator,
-            groupingSeparator: groupingSeparator || this.decimalFormatSettings.groupingSeparator,
-            infinity: infinity || this.decimalFormatSettings.infinity,
-            minusSign: minusSign || this.decimalFormatSettings.minusSign,
-            naN: naN || this.decimalFormatSettings.naN,
-            percent: percent || this.decimalFormatSettings.percent,
-            perMille: perMille || this.decimalFormatSettings.perMille,
-            zeroDigit: zeroDigit || this.decimalFormatSettings.zeroDigit,
-            digit: digit || this.decimalFormatSettings.digit,
-            patternSeparator: patternSeparator || this.decimalFormatSettings.patternSeparator
+
+        let expandedName = name;
+        if (name?.includes(':')) {
+            const [prefix, localName] = name.split(':');
+            const namespaceUri = this.resolveNamespaceUriForPrefix(template, prefix);
+            if (!namespaceUri) {
+                throw new Error(`<${template.nodeName}>: the prefix of "${name}" is not declared.`);
+            }
+            expandedName = `{${namespaceUri}}${localName}`;
+        }
+
+        // A named format doesn't take anything from the default one (XSLT 1.0 section 12.3).
+        const inherited = name
+            ? context.namedDecimalFormats.get(expandedName) ?? DEFAULT_DECIMAL_FORMAT
+            : this.decimalFormatSettings;
+        const settings: XsltDecimalFormatSettings = {
+            name,
+            decimalSeparator: decimalSeparator || inherited.decimalSeparator,
+            groupingSeparator: groupingSeparator || inherited.groupingSeparator,
+            infinity: infinity || inherited.infinity,
+            minusSign: minusSign || inherited.minusSign,
+            naN: naN || inherited.naN,
+            percent: percent || inherited.percent,
+            perMille: perMille || inherited.perMille,
+            zeroDigit: zeroDigit || inherited.zeroDigit,
+            digit: digit || inherited.digit,
+            patternSeparator: patternSeparator || inherited.patternSeparator
         };
+
+        if (name) {
+            context.namedDecimalFormats.set(expandedName, settings);
+            return;
+        }
+        this.decimalFormatSettings = settings;
         context.decimalFormatSettings = this.decimalFormatSettings;
     }
 
