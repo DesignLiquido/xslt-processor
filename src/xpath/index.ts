@@ -2,7 +2,7 @@
 // XPath implementation exports
 
 // Main XPath class
-export { XPath, Expression, LocationExpr, UnionExpr } from './xpath';
+export { XPath, Expression, LocationExpr, UnionExpr, SortKeyDefinition } from './xpath';
 
 // Value types
 export { NodeValue, StringValue, NumberValue, BooleanValue, NodeSetValue } from './values';

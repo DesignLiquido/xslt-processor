@@ -485,6 +485,76 @@ describe('xsl:number', () => {
         it('treats a format without alphanumerics as prefix text before 1', async () => {
             assert.equal(await run('<xsl:number value="5" format="#"/>'), '#5');
         });
+
+        const format = (values: (number | string)[], attributes: string) =>
+            run(values.map((value) => `<xsl:number value="${value}" ${attributes}/>`).join('<xsl:text> </xsl:text>'));
+
+        it('uses the digits of other scripts', async () => {
+            assert.equal(await format([3, 12], 'format="١"'), '٣ ١٢');
+            assert.equal(await format([3, 12], 'format="٠٠١"'), '٠٠٣ ٠١٢');
+            assert.equal(await format([1234567], 'format="๑" grouping-separator="," grouping-size="3"'), '๑,๒๓๔,๕๖๗');
+            assert.equal(await format([7], 'format="𝟬𝟭"'), '𝟬𝟳');
+        });
+
+        it('uses the alphabets of other scripts', async () => {
+            assert.equal(await format([1, 24, 25], 'format="α"'), 'α ω αα');
+            assert.equal(await format([2], 'format="Α"'), 'Β');
+            assert.equal(await format([1, 28, 29], 'format="а"'), 'а я аа');
+            assert.equal(await format([3, 22, 23], 'format="א"'), 'ג ת אא');
+            assert.equal(await format([3, 33, 34], 'format="ა"'), 'გ ჰ აა');
+            assert.equal(await format([38, 39], 'format="ա"'), 'ֆ աա');
+            assert.equal(await format([3, 28, 29], 'format="ا"'), 'ت ي اا');
+            assert.equal(await format([2, 48, 49], 'format="(あ)"'), '(い) (ん) (ああ)');
+            assert.equal(await format([2, 48], 'format="ア"'), 'イ ン');
+            assert.equal(await format([2, 47], 'format="い"'), 'ろ す');
+            assert.equal(await format([2, 47], 'format="イ"'), 'ロ ス');
+        });
+
+        it('letter-value="traditional"', async () => {
+            const traditional = (values: number[], token: string) =>
+                format(values, `format="${token}" letter-value="traditional"`);
+
+            assert.equal(await traditional([6, 15, 99, 900, 1234], 'α'), 'ϛ ιε ϟθ ϡ ͵ασλδ');
+            assert.equal(await traditional([6], 'Α'), 'Ϛ');
+            assert.equal(await traditional([11, 21, 1234], 'а'), 'аі ка ҂аслд');
+            assert.equal(await traditional([15, 16, 500, 999, 1234], 'א'), 'טו טז תק תתקצט א׳רלד');
+            assert.equal(await traditional([8, 1999, 12345], 'ა'), 'ჱ ჩშჟთ ჵცტმე');
+            assert.equal(await traditional([1, 1984], 'Ա'), 'Ա ՌՋՁԴ');
+            assert.equal(await traditional([14, 1999], 'ا'), 'يد غظصط');
+        });
+
+        it('letter-value does not change formats with a single sequence', async () => {
+            assert.equal(await format([3], 'format="i" letter-value="alphabetic"'), 'iii');
+            assert.equal(await format([3], 'format="a" letter-value="traditional"'), 'c');
+        });
+
+        it('uses ideographic numbers', async () => {
+            assert.equal(await format([1, 10, 11, 20, 101, 110, 1001], 'format="一"'), '一 十 十一 二十 一百零一 一百一十 一千零一');
+            assert.equal(await format([10, 101, 1111, 2024], 'format="一" lang="ja"'), '十 百一 千百十一 二千二十四');
+        });
+
+        it('writes in decimal the numbers that a sequence cannot represent', async () => {
+            assert.equal(await format([0], 'format="a"'), '0');
+            assert.equal(await format([4000], 'format="I"'), '4000');
+            assert.equal(await format([10000], 'format="α" letter-value="traditional"'), '10000');
+            assert.equal(await format([10000], 'format="一"'), '10000');
+        });
+
+        it('keeps text in scripts without case around the format token', async () => {
+            assert.equal(await format([3], 'format="第1章"'), '第3章');
+        });
+
+        it('groups digits only', async () => {
+            assert.equal(await format([1000, -1234567], 'grouping-separator="," grouping-size="3"'), '1,000 -1,234,567');
+            assert.equal(await format([1000], 'format="a" grouping-separator="," grouping-size="1"'), 'all');
+        });
+
+        it('evaluates attribute value templates', async () => {
+            assert.equal(await format([3], `format="{'I'}."`), 'III.');
+            assert.equal(await format([1000], `grouping-separator="{'.'}" grouping-size="{1 + 2}"`), '1.000');
+            assert.equal(await format([6], `format="α" letter-value="{'traditional'}"`), 'ϛ');
+            assert.equal(await format([100], `format="一" lang="{'ja'}"`), '百');
+        });
     });
 
 });
