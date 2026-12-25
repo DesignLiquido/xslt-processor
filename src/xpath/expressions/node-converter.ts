@@ -278,9 +278,13 @@ export class NodeConverter {
 
         // format-number() function - XSLT specific
         // Signature: format-number(context, number, format, decimalFormatName?)
-        functions['format-number'] = (_context: XPathContext, number: any, format: string, decimalFormatName?: string) => {
+        functions['format-number'] = (_context: XPathContext, number: any, format: any, decimalFormatName?: string) => {
             const settings = exprContext.decimalFormatSettings;
-            return this.formatXsltNumberPicture(Number(number), String(format), settings);
+            return this.formatXsltNumberPicture(
+                this.toXPathNumber(number, exprContext.xsltVersion),
+                this.toXPathString(format),
+                settings
+            );
         };
 
         // xml-to-json() function - XSLT 3.0 specific
@@ -500,6 +504,52 @@ export class NodeConverter {
         }
 
         return functions;
+    }
+
+    /**
+     * Converts an XPath value to a string per XPath 1.0 §4.2: a node-set yields
+     * the string-value of its first node in document order (or "" when empty).
+     */
+    private toXPathString(value: any): string {
+        if (Array.isArray(value)) {
+            if (value.length === 0) {
+                return '';
+            }
+            const first = value.length > 1 && value.every((n) => n !== null && typeof n === 'object' && typeof n.nodeType === 'number')
+                ? sortInDocumentOrder([...value])[0]
+                : value[0];
+            if (first !== null && typeof first === 'object' && typeof first.nodeType === 'number') {
+                return xmlValue(first as XNode, true);
+            }
+            return first === null || first === undefined ? '' : String(first);
+        }
+        if (value !== null && typeof value === 'object' && typeof value.nodeType === 'number') {
+            return xmlValue(value as XNode, true);
+        }
+        return value === null || value === undefined ? '' : String(value);
+    }
+
+    /**
+     * Converts an XPath value to a number per XPath 1.0 §4.4 (or XPath 2.0+ lexical
+     * form when xsltVersion is not "1.0"), trimming only XML whitespace.
+     */
+    private toXPathNumber(value: any, xsltVersion?: string): number {
+        // The first item may be a number already, for example Infinity in a sequence.
+        const first = Array.isArray(value) ? value[0] : value;
+        if (typeof first === 'number') {
+            return first;
+        }
+        if (typeof value === 'boolean') {
+            return value ? 1 : 0;
+        }
+        const text = this.toXPathString(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '');
+        const isXPath2 = xsltVersion !== undefined && xsltVersion !== '1.0';
+        if (isXPath2) {
+            if (text === 'INF' || text === '+INF') return Infinity;
+            if (text === '-INF') return -Infinity;
+            return /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(text) ? Number(text) : NaN;
+        }
+        return /^-?(\d+(\.\d*)?|\.\d+)$/.test(text) ? Number(text) : NaN;
     }
 
     /**
