@@ -11,7 +11,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### `xsl:output`
 
 - [ ] The XML declaration is only written with `omit-xml-declaration="no"` or `standalone`. The standard says to write it by default.
-- [ ] `html` method: an empty element that needs an end tag, such as `<p>` or `<script>`, is written as `<p/>`. It should be `<p></p>`.
 
 ### XPath 1.0 and source documents
 
