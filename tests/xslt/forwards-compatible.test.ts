@@ -177,6 +177,37 @@ describe('Forwards-Compatible Processing (XSLT 1.0 Section 2.5)', () => {
             );
         });
 
+        const runUnknownInstruction = (version: string, content: string) =>
+            xsltClass.xsltProcess(
+                xmlParser.xmlParse('<root/>'),
+                xmlParser.xmlParse(
+                    `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                        <xsl:template match="/"><result><xsl:future-feature>${content}</xsl:future-feature></result></xsl:template>
+                    </xsl:stylesheet>`
+                )
+            );
+
+        it.each(['2.0', '3.0'])('should execute xsl:fallback for unknown instruction in version="%s"', async (version) => {
+            assert.equal(
+                await runUnknownInstruction(version, '<xsl:fallback><b/></xsl:fallback>'),
+                '<result><b/></result>'
+            );
+        });
+
+        it.each(['2.0', '3.0'])('should throw error without xsl:fallback in version="%s"', async (version) => {
+            await assert.rejects(
+                async () => await runUnknownInstruction(version, ''),
+                new RegExp(`Unknown XSLT instruction.*future-feature.*not supported in XSLT ${version}`)
+            );
+        });
+
+        it('should throw error for unknown instruction with xsl:fallback in version="1.0"', async () => {
+            await assert.rejects(
+                async () => await runUnknownInstruction('1.0', '<xsl:fallback><b/></xsl:fallback>'),
+                /Unknown XSLT instruction.*future-feature/
+            );
+        });
+
         it('should silently ignore unknown instruction in forwards-compatible mode', async () => {
             const xmlString = `<root>content</root>`;
             const xsltString = `<?xml version="1.0"?>

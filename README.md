@@ -526,6 +526,10 @@ After version 6.2.0:
 - A template only sees the global variables and the parameters passed to it, as the XSLT standard requires. Before, it also saw the variables and parameters of the templates that called it, which replaced the default values of its own parameters. A template that uses a variable of its caller now fails with `Unresolved variable reference`: pass it with `<xsl:with-param>`, or, in XSLT 2.0, `<xsl:with-param tunnel="yes">`.
 - In XSLT 1.0 stylesheets, the built-in templates don't pass parameters on. In XSLT 2.0 and later, they do.
 - Values of the `parameters` option are for global parameters, and for the parameters of the first template. They no longer replace the default values of the parameters of other templates.
+- `<xsl:sort>` uses `lang` and `case-order`. Without both, text is still compared by character code, so uppercase letters come before lowercase ones. With `data-type="number"`, values that are not numbers come first.
+- `<xsl:number>` writes numbers in the script of the format token, such as `α`, `א`, `あ`, `一` or `١`. Before, these were taken as text or as `1`. Alphabetic sequences are the default, and `letter-value="traditional"` selects the traditional numerals of Greek, Cyrillic, Hebrew, Arabic, Armenian and Georgian. `format="a"` writes zero as `0`, not as nothing, and `grouping-separator` only applies to digits.
+- The attributes of `<xsl:sort>` and `<xsl:number>` that the standard defines as attribute value templates, such as `order` and `format`, are evaluated as such: write `{{` for a literal brace.
+- `<xsl:fallback>` in an unknown `xsl:*` instruction also runs in stylesheets with version 2.0 or 3.0.
 
 #### Version 2
 
