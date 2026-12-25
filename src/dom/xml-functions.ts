@@ -16,6 +16,7 @@ import { domGetAttributeValue } from './functions';
 import { XNode } from './xnode';
 import { XDocument } from './xdocument';
 import { XmlOutputOptions } from './xml-output-options';
+import { getEncodingRepertoire } from './output-encoding';
 import { XBrowserNode } from './xbrowser-node';
 
 /**
@@ -316,24 +317,26 @@ function xmlIsCdataSectionElement(element: XNode, options: XmlOutputOptions): bo
 
 /**
  * Writes the characters that the output encoding doesn't have as character references.
- * Encodings other than US-ASCII and ISO-8859-1 are taken as having all of them.
  * @param text The text, already escaped.
  * @param options XML output options.
+ * @param wrap Applied to each reference.
  */
-function xmlEscapeUnencodable(text: string, options: XmlOutputOptions): string {
-    const encoding = (options.encoding || '').toLowerCase();
-    let limit: number;
-    if (encoding === 'us-ascii' || encoding === 'ascii') {
-        limit = 0x7f;
-    } else if (encoding === 'iso-8859-1' || encoding === 'latin1') {
-        limit = 0xff;
-    } else {
+function xmlEscapeUnencodable(
+    text: string,
+    options: XmlOutputOptions,
+    wrap: (reference: string) => string = (reference) => reference
+): string {
+    const repertoire = options.encoding ? getEncodingRepertoire(options.encoding) : null;
+    if (!repertoire) {
         return text;
     }
-    return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0080-\uFFFF]/g, (character) => {
-        const codePoint = character.codePointAt(0)!;
-        return codePoint > limit ? `&#${codePoint};` : character;
-    });
+    const encode = (character: string): string => {
+        if (repertoire.has(character)) {
+            return character;
+        }
+        return wrap(`&#${character.codePointAt(0)};`);
+    };
+    return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0080-\uFFFF]/g, encode);
 }
 
 /**
@@ -582,7 +585,13 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
                     buffer.push(text);
                 } else if (text) {
                     // `]]>` can't be inside a section: it is split between two.
-                    buffer.push(`<![CDATA[${text.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`);
+                    // Neither can references.
+                    const content = xmlEscapeUnencodable(
+                        text.replace(/]]>/g, ']]]]><![CDATA[>'),
+                        options,
+                        (reference) => `]]>${reference}<![CDATA[`
+                    );
+                    buffer.push(`<![CDATA[${content}]]>`.replace(/<!\[CDATA\[]]>/g, ''));
                 }
                 continue;
             }

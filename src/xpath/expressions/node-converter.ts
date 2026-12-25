@@ -18,6 +18,7 @@ import { xmlValue } from "../../dom";
 import { indexElementsById, XDocumentType } from "../../dom/document-type";
 import { DOM_DOCUMENT_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
 import { XsltDecimalFormatSettings } from "../../xslt/types";
+import { resolveUri } from "../../xslt/uri";
 
 /**
  * Handles conversion between ExprContext and XPathContext.
@@ -486,6 +487,8 @@ export class NodeConverter {
                 try {
                     const doc = exprContext.documentLoader(uri);
                     if (doc) {
+                        const loaded = doc as { documentUri?: string | null };
+                        loaded.documentUri = loaded.documentUri || uri;
                         return [this.adaptXNode(doc)];
                     }
                 } catch (e) {
@@ -501,8 +504,8 @@ export class NodeConverter {
 
         // unparsed-entity-uri() function - XSLT specific (Section 12.4)
         // Signature: unparsed-entity-uri(context, entityName)
-        // Note: only entities declared in the internal DTD subset are known. The URI is given
-        // as it is written, since the location of the document is not known.
+        // Note: only entities declared in the internal DTD subset are known. A relative
+        // URI is given as it is written if the location of the document is not known.
         functions['unparsed-entity-uri'] = (context: XPathContext, entityName: any) => {
             const name = this.toXPathString(entityName);
 
@@ -512,8 +515,12 @@ export class NodeConverter {
             }
 
             // Return empty string if entity not found (per XSLT spec)
-            const root = this.rootOf(context.node) as { doctype?: XDocumentType | null } | null;
-            return root?.doctype?.unparsedEntities.get(name) ?? '';
+            const root = this.rootOf(context.node) as {
+                doctype?: XDocumentType | null;
+                documentUri?: string | null;
+            } | null;
+            const systemId = root?.doctype?.unparsedEntities.get(name);
+            return systemId ? resolveUri(systemId, root?.documentUri ?? undefined) : '';
         };
 
         // Add user-defined XSLT functions (xsl:function)
