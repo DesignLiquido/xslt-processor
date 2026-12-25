@@ -78,7 +78,7 @@ describe('fetchFunction option', () => {
         const xslt = xmlParser.xmlParse(xsltSource);
         const result = await xsltClass.xsltProcess(xml, xslt);
 
-        assert.equal(result, '<QUX><span></span></QUX>');
+        assert.equal(result, '<QUX><span/></QUX>');
     });
 
     it('propagates errors thrown from fetchFunction', async () => {
