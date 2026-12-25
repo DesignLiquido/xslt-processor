@@ -1158,9 +1158,7 @@ export class Xslt {
         const nameExpr = xmlGetAttribute(template, 'name');
         const name = this.xsltAttributeValue(nameExpr, context);
 
-        const documentFragment = domCreateDocumentFragment(this.outputDocument);
-        await this.xsltChildNodes(context, template, documentFragment);
-        const value = xmlValueLegacyBehavior(documentFragment);
+        const value = await this.evaluateNodeText(context, template, 'XTSE0840', xmlValueLegacyBehavior);
 
         if (output) {
             domSetAttribute(output, name, value);
@@ -1353,9 +1351,8 @@ export class Xslt {
      * @param output The output. Only used if there's no corresponding output node already defined.
      */
     protected async xsltComment(context: ExprContext, template: XNode, output?: XNode) {
-        const node = domCreateDocumentFragment(this.outputDocument);
-        await this.xsltChildNodes(context, template, node);
-        const commentData = xmlValue(node);
+        // A comment can't have "--", nor end in "-" (XSLT 1.0 section 7.4).
+        const commentData = (await this.evaluateNodeText(context, template, 'XTSE0940')).replace(/-(?=-|$)/g, '- ');
         const commentNode = domCreateComment(this.outputDocument, commentData);
         const resolvedOutput = output || this.outputDocument;
         resolvedOutput.appendChild(commentNode);
@@ -1391,12 +1388,8 @@ export class Xslt {
             throw new Error(`Invalid processing instruction target: "${target}"`);
         }
 
-        // Process child nodes to get PI data content
-        const documentFragment = domCreateDocumentFragment(this.outputDocument);
-        await this.xsltChildNodes(context, template, documentFragment);
-
-        // Extract text content from fragment
-        const data = xmlValue(documentFragment);
+        // "?>" would end the processing instruction (XSLT 1.0 section 7.3).
+        const data = (await this.evaluateNodeText(context, template, 'XTSE0880')).replace(/\?>/g, '? >');
 
         // Create processing instruction node
         const pi = domCreateProcessingInstruction(this.outputDocument, target, data);
@@ -3452,10 +3445,11 @@ export class Xslt {
      * @param template The `<xsl:message>` node.
      */
     protected async xsltMessage(context: ExprContext, template: XNode) {
-        // Build the message content by processing child nodes
+        // The message is the value of `select`, since XSLT 2.0, followed by the content.
+        const select = this.isXslt10(context) ? null : xmlGetAttribute(template, 'select');
         const documentFragment = domCreateDocumentFragment(this.outputDocument);
         await this.xsltChildNodes(context, template, documentFragment);
-        const messageText = xmlValue(documentFragment);
+        const messageText = (select ? this.evaluateSelectText(context, select) : '') + xmlValue(documentFragment);
 
         // Check the terminate attribute
         const terminate = xmlGetAttribute(template, 'terminate') || 'no';
@@ -4503,7 +4497,7 @@ export class Xslt {
      */
     protected async xsltValueOf(context: ExprContext, template: XNode, output?: XNode) {
         const select = xmlGetAttribute(template, 'select');
-        const value = context.xsltVersion === '1.0' || !context.xsltVersion
+        const value = this.isXslt10(context)
             ? this.valueOf10(context, select)
             : await this.valueOf20(context, template, select);
 
@@ -4540,16 +4534,10 @@ export class Xslt {
      * as a string, joined with the separator.
      */
     private async valueOf20(context: ExprContext, template: XNode, select: string): Promise<string> {
-        const separatorAttribute = xmlGetAttribute(template, 'separator');
-        const separator = separatorAttribute === undefined || separatorAttribute === null
-            ? undefined
-            : this.xsltAttributeValue(separatorAttribute, context);
-        const hasContent = template.childNodes.some((child) => child.nodeType !== DOM_ATTRIBUTE_NODE);
+        const separator = this.evaluateSeparator(context, template);
 
         if (select) {
-            if (hasContent) {
-                throw new Error('XTSE0870: xsl:value-of must not have both a select attribute and content.');
-            }
+            this.rejectSelectWithContent(template, 'XTSE0870');
 
             const items = this.evaluateFromDocumentElementIfEmpty(
                 context,
@@ -4559,8 +4547,87 @@ export class Xslt {
             return items.map((item) => this.itemToString(item)).join(separator ?? ' ');
         }
 
-        // No select: the value comes from the content. Adjacent text nodes
-        // make up a single item, and zero-length ones are dropped.
+        return await this.evaluateContentText(context, template, separator);
+    }
+
+    /** Whether the stylesheet is processed as version 1.0. */
+    private isXslt10(context: ExprContext): boolean {
+        return context.xsltVersion === '1.0' || !context.xsltVersion;
+    }
+
+    /**
+     * Evaluates the `separator` attribute of an instruction.
+     * @returns The separator, or `undefined` if the instruction doesn't have one.
+     */
+    private evaluateSeparator(context: ExprContext, template: XNode): string | undefined {
+        const separator = xmlGetAttribute(template, 'separator');
+        return separator === undefined || separator === null
+            ? undefined
+            : this.xsltAttributeValue(separator, context);
+    }
+
+    /**
+     * Throws an error if an instruction with a `select` attribute has content too.
+     * Comments and whitespace are not content.
+     * @param template The instruction.
+     * @param errorCode The code of the error.
+     */
+    private rejectSelectWithContent(template: XNode, errorCode: string): void {
+        const hasContent = template.childNodes.some(
+            (child) => child.nodeType === DOM_ELEMENT_NODE ||
+                (this.isTextNode(child) && /[^\t\n\r ]/.test(child.nodeValue))
+        );
+        if (hasContent) {
+            throw new Error(`${errorCode}: ${template.nodeName} must not have both a select attribute and content.`);
+        }
+    }
+
+    /**
+     * Evaluates the text of the node created by `xsl:attribute`, `xsl:comment` or
+     * `xsl:processing-instruction`. Since XSLT 2.0, it may come from the `select` attribute,
+     * whose items are joined with a space, or with the `separator` of `xsl:attribute`.
+     * @param context The expression context.
+     * @param template The instruction.
+     * @param errorCode The code of the error for having both `select` and content.
+     * @param toText Gives the text of the content, when there is no `separator`.
+     */
+    private async evaluateNodeText(
+        context: ExprContext,
+        template: XNode,
+        errorCode: string,
+        toText: (content: XNode) => string = xmlValue
+    ): Promise<string> {
+        if (!this.isXslt10(context)) {
+            const separator = this.isXsltElement(template, 'attribute')
+                ? this.evaluateSeparator(context, template)
+                : undefined;
+            const select = xmlGetAttribute(template, 'select');
+            if (select) {
+                this.rejectSelectWithContent(template, errorCode);
+                return this.evaluateSelectText(context, select, separator);
+            }
+            if (separator !== undefined) {
+                return await this.evaluateContentText(context, template, separator);
+            }
+        }
+
+        const fragment = domCreateDocumentFragment(this.outputDocument);
+        await this.xsltChildNodes(context, template, fragment);
+        return toText(fragment);
+    }
+
+    /**
+     * Evaluates an XPath 2.0+ expression, and joins the strings of its items.
+     */
+    private evaluateSelectText(context: ExprContext, select: string, separator: string = ' '): string {
+        return this.xPath.xPathEvalSequence(select, context).map((item) => this.itemToString(item)).join(separator);
+    }
+
+    /**
+     * Joins the strings of the items that the content of an instruction gives. Adjacent
+     * text nodes make up a single item, and zero-length ones are dropped.
+     */
+    private async evaluateContentText(context: ExprContext, template: XNode, separator: string = ''): Promise<string> {
         const fragment = domCreateDocumentFragment(this.outputDocument);
         await this.xsltChildNodes(context, template, fragment);
 
@@ -4580,7 +4647,7 @@ export class Xslt {
             previousWasText = isText;
         }
 
-        return strings.filter((s) => s !== '').join(separator ?? '');
+        return strings.filter((s) => s !== '').join(separator);
     }
 
     /**
@@ -5922,10 +5989,7 @@ export class Xslt {
             const nameExpr = xmlGetAttribute(attrNode, 'name');
             const name = this.xsltAttributeValue(nameExpr, context);
 
-            // Evaluate the attribute value by processing child nodes
-            const documentFragment = domCreateDocumentFragment(this.outputDocument);
-            await this.xsltChildNodes(context, attrNode, documentFragment);
-            const value = xmlValueLegacyBehavior(documentFragment);
+            const value = await this.evaluateNodeText(context, attrNode, 'XTSE0840', xmlValueLegacyBehavior);
 
             domSetAttribute(element, name, value);
         }

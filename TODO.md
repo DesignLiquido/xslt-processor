@@ -31,7 +31,6 @@ Please remove an item in the same PR that implements it. What was added in each 
   - `xsl:sequence` and `xsl:copy-of` write empty `<element/>` elements for a sequence of more than one value.
 - [ ] `xsl:for-each-group`: `xsl:sort` is ignored.
 - [ ] `xsl:function`: functions with the same name and a different number of parameters are not told apart.
-- [ ] `xsl:attribute`, `xsl:comment`, `xsl:processing-instruction` and `xsl:message`: `select` is ignored. So is `separator` on `xsl:attribute`.
 - [ ] `xsl:copy-of`: `copy-namespaces`.
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).
