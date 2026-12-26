@@ -535,4 +535,28 @@ describe('xsl:for-each-group with atomic values', () => {
             '<o><g k="0"/></o>'
         );
     });
+
+    describe('with xsl:sort', () => {
+        const groups = (sort: string, select = '/r/i', groupBy = '@k') => transform(
+            `<xsl:for-each-group select="${select}" group-by="${groupBy}">${sort}<g k="{current-grouping-key()}" p="{position()}/{last()}"><xsl:value-of select="current-group()"/></g></xsl:for-each-group>`
+        );
+
+        it('gives the position and the number of groups without it', async () => {
+            assert.equal(await groups(''), '<o><g k="a" p="1/2">1 3</g><g k="b" p="2/2">2</g></o>');
+        });
+
+        it('sorts by the key, by the content and by the position of the groups', async () => {
+            const expected = '<o><g k="b" p="1/2">2</g><g k="a" p="2/2">1 3</g></o>';
+            assert.equal(await groups('<xsl:sort select="current-grouping-key()" order="descending"/>'), expected);
+            assert.equal(await groups('<xsl:sort select="count(current-group())"/>'), expected);
+            assert.equal(await groups('<xsl:sort select="position()" order="descending"/>'), expected);
+        });
+
+        it('sorts groups that start with the same item', async () => {
+            assert.equal(
+                await groups('<xsl:sort select="current-grouping-key()"/>', '/r/i', "('z', @k)"),
+                '<o><g k="a" p="1/3">1 3</g><g k="b" p="2/3">2</g><g k="z" p="3/3">1 2 3</g></o>'
+            );
+        });
+    });
 });

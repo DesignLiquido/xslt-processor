@@ -1848,15 +1848,24 @@ export class Xslt {
             return;
         }
 
-        // Process each group
-        for (let i = 0; i < groups.length; i++) {
-            const group = groups[i];
-            // Create context with first item of group as context node
-            const groupContext = context.clone(group.items, 0);
-            // Set current group and grouping key for current-group() and current-grouping-key() functions
-            groupContext.currentGroup = group.items.map(unwrapItem);
-            groupContext.currentGroupingKey = group.key;
+        // The context items are the first items of the groups (XSLT 2.0 section 14.3).
+        const createGroupContexts = (sortedGroups: { key: any; items: XNode[] }[]) => {
+            const initialItems = sortedGroups.map(({ items: [first] }) => first);
+            return sortedGroups.map((group, i) => {
+                const groupContext = context.clone(initialItems, i);
+                // Set current group and grouping key for current-group() and current-grouping-key() functions
+                groupContext.currentGroup = group.items.map(unwrapItem);
+                groupContext.currentGroupingKey = group.key;
+                return groupContext;
+            });
+        };
 
+        const keyContexts = createGroupContexts(groups);
+        const sortContext = context.clone(groups.map(({ items: [first] }) => first), 0);
+        const order = this.xsltSort(sortContext, template, context, (index) => keyContexts[index]);
+
+        // Process each group
+        for (const groupContext of createGroupContexts(order.map((index) => groups[index]))) {
             await this.xsltChildNodesExcludingConditional(groupContext, template, output);
         }
     }
@@ -3810,7 +3819,12 @@ export class Xslt {
      * @param outerContext The context of the instruction that has the `xsl:sort` elements.
      * The attribute value templates of `xsl:sort` are evaluated in it, once for all nodes.
      */
-    protected xsltSort(context: ExprContext, template: XNode, outerContext: ExprContext = context) {
+    protected xsltSort(
+        context: ExprContext,
+        template: XNode,
+        outerContext: ExprContext = context,
+        createKeyContext?: (index: number) => ExprContext
+    ): number[] {
         const sort: SortKeyDefinition[] = [];
 
         for (const childNode of template.childNodes) {
@@ -3828,7 +3842,7 @@ export class Xslt {
             }
         }
 
-        this.xPath.xPathSort(context, sort);
+        return this.xPath.xPathSort(context, sort, createKeyContext);
     }
 
     /**
@@ -4568,12 +4582,19 @@ export class Xslt {
      * @param errorCode The code of the error.
      */
     private rejectSelectWithContent(template: XNode, errorCode: string): void {
+        this.rejectContent(
+            template,
+            `${errorCode}: ${template.nodeName} must not have both a select attribute and content.`
+        );
+    }
+
+    private rejectContent(template: XNode, message: string): void {
         const hasContent = template.childNodes.some(
             (child) => child.nodeType === DOM_ELEMENT_NODE ||
                 (this.isTextNode(child) && /[^\t\n\r ]/.test(child.nodeValue))
         );
         if (hasContent) {
-            throw new Error(`${errorCode}: ${template.nodeName} must not have both a select attribute and content.`);
+            throw new Error(message);
         }
     }
 
@@ -4904,13 +4925,24 @@ export class Xslt {
 
         // Check if this function already exists
         const override = overrideAttr === 'yes' || overrideAttr === 'true';
-        if (this.userDefinedFunctions.has(name) && !override) {
+        const key = this.getFunctionKey(name, template);
+        if (this.userDefinedFunctions.has(key) && !override) {
             // Function already defined, only override if explicitly allowed
             return;
         }
 
         // Store the function definition
-        this.userDefinedFunctions.set(name, template);
+        this.userDefinedFunctions.set(key, template);
+    }
+
+    /**
+     * Identifies a stylesheet function by its name and number of parameters, as in `f:name#2`.
+     */
+    private getFunctionKey(name: string, functionDef: XNode): string {
+        const parameters = functionDef.childNodes.filter(
+            (child) => child.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(child, 'param')
+        );
+        return `${name}#${parameters.length}`;
     }
 
     /**
@@ -5259,19 +5291,42 @@ export class Xslt {
     protected async xsltVariable(context: ExprContext, template: XNode, override: boolean) {
         const name = xmlGetAttribute(template, 'name');
 
+        const isRequired = !override && this.isRequiredParameter(context, template);
+
         // A parameter of a template only takes the values passed to it. Other variables with
         // the same name don't replace its default value.
         if (!override && context.passedParameters) {
             const isTunnel = this.isYes(xmlGetAttribute(template, 'tunnel') ?? 'no');
             const passed = (isTunnel ? context.tunnelParameters : context.passedParameters)?.get(name);
+            if (isRequired && !passed) {
+                throw new Error(`XTDE0700: The template requires the parameter "${name}", which was not given.`);
+            }
             context.setVariable(name, passed ?? await this.computeVariable(context, template));
             return;
+        }
+
+        if (isRequired && !context.getVariable(name) && !this.options.parameters.some((p) => p.name === name)) {
+            throw new Error(`XTDE0050: The stylesheet requires the parameter "${name}", which was not given.`);
         }
 
         const value = await this.computeVariable(context, template);
         if (override || !context.getVariable(name)) {
             context.setVariable(name, value);
         }
+    }
+
+    /**
+     * Whether an `xsl:param` has `required="yes"` (XSLT 2.0). It can't have a default value then.
+     */
+    private isRequiredParameter(context: ExprContext, template: XNode): boolean {
+        if (this.isXslt10(context) || !this.isYes(xmlGetAttribute(template, 'required') ?? 'no')) {
+            return false;
+        }
+        if (xmlGetAttribute(template, 'select')) {
+            throw new Error('XTSE0010: xsl:param with required="yes" must not have a select attribute.');
+        }
+        this.rejectContent(template, 'XTSE0010: xsl:param with required="yes" must not have content.');
+        return true;
     }
 
     /**
@@ -5833,7 +5888,7 @@ export class Xslt {
 
     /**
      * Collect all user-defined function definitions of a stylesheet level.
-     * They replace the ones with the same name in levels collected before.
+     * They replace the ones with the same name and number of parameters in levels collected before.
      * @param declarations The top-level nodes of the stylesheet level.
      */
     private collectUserDefinedFunctions(declarations: XNode[]) {
@@ -5841,7 +5896,7 @@ export class Xslt {
             (node) => node.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(node, 'function')
         );
         for (const node of functions) {
-            this.userDefinedFunctions.delete(xmlGetAttribute(node, 'name'));
+            this.userDefinedFunctions.delete(this.getFunctionKey(xmlGetAttribute(node, 'name'), node));
         }
         for (const node of functions) {
             this.xsltFunction(node);
@@ -5864,8 +5919,8 @@ export class Xslt {
         }>();
 
         // Register user-defined functions from the current stylesheet
-        this.userDefinedFunctions.forEach((functionDef, name) => {
-            functionsMap.set(name, {
+        this.userDefinedFunctions.forEach((functionDef, key) => {
+            functionsMap.set(key, {
                 functionDef,
                 executor: (ctx: ExprContext, funcDef: XNode, args: any[]) => this.executeUserDefinedFunctionSync(ctx, funcDef, args)
             });
@@ -5918,7 +5973,7 @@ export class Xslt {
                     // Check for overrides - use the effective component
                     const effectiveComponent = this.getEffectiveComponent(component);
                     // Register this function
-                    functionsMap.set(component.name, {
+                    functionsMap.set(this.getFunctionKey(component.name, effectiveComponent.node), {
                         functionDef: effectiveComponent.node,
                         executor: (ctx: ExprContext, funcDef: XNode, args: any[]) => this.executeUserDefinedFunctionSync(ctx, funcDef, args)
                     });

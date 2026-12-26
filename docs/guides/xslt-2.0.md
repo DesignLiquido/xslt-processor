@@ -155,6 +155,9 @@ Group items and process each group. The most powerful grouping mechanism in any 
 **Context Functions**:
 - `current-group()` - Returns all items in current group
 - `current-grouping-key()` - Returns the key of current group
+- `position()` and `last()` - Return the position of the current group and the number of groups
+
+**Sorting**: add `xsl:sort` to sort the groups. Its `select` can use the functions above, as in `<xsl:sort select="count(current-group())"/>`.
 
 **Example: Group by Category**:
 
@@ -207,6 +210,7 @@ Define reusable functions callable from XPath expressions.
 **Key Points**:
 - Function name must be in a non-default namespace (e.g., `my:functionName`)
 - Parameters are defined with `xsl:param` elements
+- Functions with the same name and a different number of parameters are different functions
 - Return value is specified with `xsl:sequence select="..."`
 - Functions are called synchronously from XPath expressions
 

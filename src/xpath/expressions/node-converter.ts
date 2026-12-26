@@ -556,10 +556,18 @@ export class NodeConverter {
         let ctx: ExprContext | undefined = exprContext;
         while (ctx) {
             if (ctx.userDefinedFunctions) {
-                ctx.userDefinedFunctions.forEach((funcInfo, funcName) => {
+                const definitions = ctx.userDefinedFunctions;
+                definitions.forEach((_info, key) => {
+                    const funcName = key.slice(0, key.lastIndexOf('#'));
                     if (!functions[funcName]) {
-                        // Execute the function synchronously
-                        functions[funcName] = (_context: XPathContext, ...args: any[]) => funcInfo.executor(exprContext, funcInfo.functionDef, args);
+                        functions[funcName] = (_context: XPathContext, ...args: any[]) => {
+                            const funcInfo = definitions.get(`${funcName}#${args.length}`);
+                            if (!funcInfo) {
+                                throw new Error(`XPST0017: There is no function ${funcName} with ${args.length} parameter(s).`);
+                            }
+                            // Execute the function synchronously
+                            return funcInfo.executor(exprContext, funcInfo.functionDef, args);
+                        };
                     }
                 });
                 break;

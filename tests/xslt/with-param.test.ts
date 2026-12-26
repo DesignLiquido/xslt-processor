@@ -296,3 +296,52 @@ describe('scope of variables and parameters', () => {
         });
     });
 });
+
+describe('xsl:param with required="yes"', () => {
+    const transform = async (body: string, topLevel: string, version = '2.0', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r/>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+    const named = (parameter: string) =>
+        `<xsl:template name="n">${parameter}[<xsl:value-of select="$q"/>]</xsl:template>`;
+    const required = named('<xsl:param name="q" required="yes"/>');
+    const call = '<xsl:call-template name="n"/>';
+
+    it('rejects a template call without the parameter', async () => {
+        await assert.rejects(transform(call, required), /XTDE0700.*"q"/);
+        await assert.rejects(transform(call, required, '2.0', [{ name: 'q', value: 'x' }]), /XTDE0700/);
+    });
+
+    it('accepts an empty value', async () => {
+        const body = `<xsl:call-template name="n"><xsl:with-param name="q" select="''"/></xsl:call-template>`;
+        assert.equal(await transform(body, required), '<o>[]</o>');
+    });
+
+    it('rejects the transformation without a global parameter', async () => {
+        const global = '<xsl:param name="g" required="yes"/>';
+        const body = '<xsl:value-of select="$g"/>';
+        await assert.rejects(transform(body, global), /XTDE0050.*"g"/);
+        assert.equal(await transform(body, global, '2.0', [{ name: 'g', value: 'x' }]), '<o>x</o>');
+    });
+
+    it('rejects a default value', async () => {
+        await assert.rejects(
+            transform(call, named('<xsl:param name="q" required="yes" select="1"/>')),
+            /XTSE0010.*select/
+        );
+        await assert.rejects(
+            transform(call, named('<xsl:param name="q" required="yes">1</xsl:param>')),
+            /XTSE0010.*content/
+        );
+    });
+
+    it('is ignored in XSLT 1.0', async () => {
+        assert.equal(await transform(call, required, '1.0'), '<o>[]</o>');
+    });
+});

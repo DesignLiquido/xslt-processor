@@ -550,6 +550,10 @@ After version 6.2.0:
   - Without `data-type`, `<xsl:sort>` compares keys as numbers if all of them are numbers, as those of `select="number(@price)"` are.
   - In `<xsl:for-each-group>`, an item is in the group of each key that `group-by` gives, and in none if it gives no key. `current-grouping-key()` keeps the type of the key.
   - `<xsl:function>` returns maps, arrays and dates as they are. Before, they were converted to strings.
+- `<xsl:sort>` in `<xsl:for-each-group>` sorts the groups. Before, it was ignored. Inside the instruction, `position()` and `last()` are the position of the group and the number of groups. Before, they were 1 and the number of items in the group.
+- In the `select` of `<xsl:sort>`, `position()` is the position of the node before sorting, and `last()` is the number of nodes. Before, both were always 1.
+- `<xsl:function>` elements with the same name and a different number of parameters are different functions. Calling a function with a number of arguments that no definition has is an error. Before, missing arguments were empty strings, and extra ones were ignored.
+- In XSLT 2.0 and later, not giving a value to an `<xsl:param>` with `required="yes"` is an error, and so is having `select` or content in it.
 
 #### Version 2
 
