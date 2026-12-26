@@ -4415,6 +4415,8 @@ export class Xslt {
 
             for (const t of expandedTemplates) {
                 try {
+                    // The prefixes of a pattern are the ones declared around its own template.
+                    contextClone.instruction = t.template;
                     // For initial template selection, evaluate patterns from document root
                     // without axis override to ensure consistent matching for all patterns
                     const isMatch = isItemPattern(t.matchPattern) && context.xsltVersion === '3.0'

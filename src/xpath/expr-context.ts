@@ -130,6 +130,12 @@ export class ExprContext {
     idrefIndexes: WeakMap<XNode, Map<string, XNode[]>>;
 
     /**
+     * The namespaces that each element of the stylesheet has in scope, by prefix. Filled when
+     * needed, and shared by the contexts of a transformation.
+     */
+    declaredNamespaces: WeakMap<XNode, { [prefix: string]: string }>;
+
+    /**
      * The context of the global variables, which are the only ones of other templates
      * that a template can use. Not set while the global context itself is created.
      */
@@ -230,6 +236,7 @@ export class ExprContext {
         this.keys = opt_parent?.keys || {};
         this.idIndexes = opt_parent?.idIndexes ?? new WeakMap();
         this.idrefIndexes = opt_parent?.idrefIndexes ?? new WeakMap();
+        this.declaredNamespaces = opt_parent?.declaredNamespaces ?? new WeakMap();
         this.knownNamespaces = opt_knownNamespaces || {};
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
         this.stylesheetUri = opt_parent?.stylesheetUri;

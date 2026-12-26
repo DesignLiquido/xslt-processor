@@ -604,14 +604,19 @@ function findMatchingRules(
     warn: (...args: any[]) => void
 ): TemplatePriorityInterface[] {
     const currentNode = context.nodeList[context.position];
+    const instruction = context.instruction;
     return templates
         .filter((t) => {
             try {
+                // The prefixes of a pattern are the ones declared around its own template.
+                context.instruction = t.template;
                 return nodeMatchesPattern(currentNode, t.matchPattern, context, matchResolver, xPath);
             } catch (e) {
                 // If pattern matching fails, skip this template
                 warn(`Failed to match pattern "${t.matchPattern}":`, e);
                 return false;
+            } finally {
+                context.instruction = instruction;
             }
         })
         .sort(compareTemplateRules);
