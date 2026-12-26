@@ -41,13 +41,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 2.0 functions
 
-These are missing:
-
-- [ ] `unparsed-text()`, `unparsed-text-available()`
-- [ ] `type-available()`, `trace()`, `dateTime()`, `codepoint-equal()`, `default-collation()`, `static-base-uri()`, `idref()`
-
 These are incomplete:
 
+- [ ] `document()`, `doc()`, `doc-available()` and `collection()` give relative URIs to their loader as they are written, instead of resolving them against the static base URI, as `unparsed-text()` does.
 - [ ] `matches()` ignores its flags.
 - [ ] `format-date()`, `format-time()` and `format-dateTime()` write ordinals and numbers in words only in English, and ignore their last argument, the place.
 - [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.

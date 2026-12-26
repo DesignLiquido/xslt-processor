@@ -12,15 +12,21 @@ import { MapValue } from "../values/map-value";
 import { ArrayValue } from "../values/array-value";
 import { FunctionValue } from "../values/function-value";
 import { AtomicValue } from "../values/atomic-value";
-import { isAtomicObject, isXPathTime } from "../lib/src/types";
+import { getAtomicType, isAtomicObject, isXPathTime, XS_NAMESPACE } from "../lib/src/types";
 import { NodeValue } from "../values";
 import { JsonToXmlConverter } from "../lib/src/expressions/json-to-xml-converter";
 import { sortInDocumentOrder } from "../lib/src/expressions/document-order";
 import { xmlValue } from "../../dom";
-import { indexElementsById, XDocumentType } from "../../dom/document-type";
+import { resolveUri as resolveUriFunction } from "../lib/src/functions/uri-functions";
+import { indexElementsById, indexReferencesById, XDocumentType } from "../../dom/document-type";
 import { DOM_DOCUMENT_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
 import { XsltDecimalFormatSettings } from "../../xslt/types";
 import { resolveUri } from "../../xslt/uri";
+
+/** A character that XML 1.0 does not allow: a control character, or half of a surrogate pair. */
+const INVALID_XML_CHARACTER =
+    // eslint-disable-next-line no-control-regex
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /**
  * Handles conversion between ExprContext and XPathContext.
@@ -325,6 +331,27 @@ export class NodeConverter {
             return sortInDocumentOrder(Array.from(found)).map((n: XNode) => this.adaptXNode(n));
         };
 
+        // idref() function (XPath 2.0)
+        // Signature: idref(context, ids, node?)
+        functions.idref = (context: XPathContext, ids: any, node?: any) => {
+            const root = this.rootOf(node === undefined ? context.node : Array.isArray(node) ? node[0] : node);
+            if (!root) {
+                return [];
+            }
+
+            let index = exprContext.idrefIndexes.get(root);
+            if (!index) {
+                index = indexReferencesById(root);
+                exprContext.idrefIndexes.set(root, index);
+            }
+
+            const found = new Set<XNode>();
+            for (const id of Array.isArray(ids) ? ids : [ids]) {
+                index.get(this.toXPathString(id))?.forEach((attribute) => found.add(attribute));
+            }
+            return sortInDocumentOrder(Array.from(found)).map((n: XNode) => this.adaptXNode(n));
+        };
+
         // current() function - XSLT specific
         // Signature: current(context)
         functions.current = (_context: XPathContext) => {
@@ -537,6 +564,38 @@ export class NodeConverter {
             return loaded.map((node) => this.adaptXNode(node));
         };
 
+        // unparsed-text() and unparsed-text-available() functions (XSLT 2.0)
+        // Signature: unparsed-text(context, uri, encoding?)
+        functions['unparsed-text'] = (_context: XPathContext, uri: any, encoding?: any) => {
+            if (Array.isArray(uri) && uri.length === 0) {
+                return [];
+            }
+            const loaded = this.loadText(uri, encoding, exprContext);
+            if ('error' in loaded) {
+                throw new XPathDynamicError('FOUT1170', `unparsed-text(): ${loaded.error}`);
+            }
+            return loaded.text;
+        };
+        functions['unparsed-text-available'] = (_context: XPathContext, uri: any, encoding?: any) => {
+            const isEmpty = Array.isArray(uri) && uri.length === 0;
+            return !isEmpty && 'text' in this.loadText(uri, encoding, exprContext);
+        };
+
+        // static-base-uri() function, and resolve-uri(), which uses the same URI (XPath 2.0)
+        functions['static-base-uri'] = () => this.getStaticBaseUri(exprContext) ?? [];
+        functions['resolve-uri'] = (context: XPathContext, relative: any, base?: any) => resolveUriFunction(
+            relative,
+            base ?? this.getStaticBaseUri(exprContext),
+            context
+        );
+
+        // type-available() function - XSLT specific (XSLT 2.0 Section 18.1.4)
+        // Signature: type-available(context, typeName)
+        functions['type-available'] = (_context: XPathContext, typeName: any) => this.isTypeAvailable(
+            this.toXPathString(typeName).trim(),
+            exprContext
+        );
+
         // unparsed-entity-uri() function - XSLT specific (Section 12.4)
         // Signature: unparsed-entity-uri(context, entityName)
         // Note: only entities declared in the internal DTD subset are known. A relative
@@ -616,6 +675,103 @@ export class NodeConverter {
             exprContext.loadedDocuments.set(uri, document);
         }
         return document ? this.adaptXNode(document) : null;
+    }
+
+    /**
+     * Loads a text with the `textLoader`, only once for each URI and encoding.
+     * @param uri The URI, relative to the static base URI.
+     * @param encoding The encoding, if it was given.
+     * @param exprContext The expression context.
+     * @returns The text, or the reason why it is not available.
+     */
+    private loadText(uri: any, encoding: any, exprContext: ExprContext): { text: string } | { error: string } {
+        const location = resolveUri(this.toXPathString(uri), this.getStaticBaseUri(exprContext));
+        const encodingName = this.toXPathString(encoding ?? []) || undefined;
+        const key = `${encodingName ?? ''} ${location}`;
+
+        let loaded = exprContext.loadedTexts.get(key);
+        if (!loaded) {
+            loaded = this.readText(location, encodingName, exprContext);
+            exprContext.loadedTexts.set(key, loaded);
+        }
+        return loaded;
+    }
+
+    private readText(
+        location: string,
+        encoding: string | undefined,
+        exprContext: ExprContext
+    ): { text: string } | { error: string } {
+        if (location.includes('#')) {
+            return { error: `"${location}" has a fragment identifier` };
+        }
+
+        let text: string | null | undefined;
+        try {
+            text = exprContext.textLoader?.(location, encoding);
+        } catch (e) {
+            return { error: `"${location}" failed to load: ${e instanceof Error ? e.message : e}` };
+        }
+        if (typeof text !== 'string') {
+            return { error: `"${location}" is not available` };
+        }
+        if (INVALID_XML_CHARACTER.test(text)) {
+            return { error: `"${location}" has characters that XML does not allow` };
+        }
+        // The byte order mark is not part of the text
+        return { text: text.replace(/^\uFEFF/, '') };
+    }
+
+    /**
+     * The base URI of the expressions of the current instruction: the location of its
+     * stylesheet module, changed by the `xml:base` attributes around it.
+     */
+    private getStaticBaseUri(exprContext: ExprContext): string | undefined {
+        const instruction = exprContext.instruction;
+        const root = this.rootOf(instruction) as (XNode & { documentUri?: string | null }) | null;
+        const isMain = !root || root === exprContext.stylesheetRoot;
+        let uri = (isMain ? exprContext.stylesheetUri : undefined) ?? root?.documentUri ?? undefined;
+
+        const bases: string[] = [];
+        for (let node = instruction; node?.nodeType === DOM_ELEMENT_NODE; node = node.parentNode) {
+            const base = node.getAttributeValue('xml:base');
+            if (base) {
+                bases.unshift(base);
+            }
+        }
+        for (const base of bases) {
+            uri = resolveUri(base, uri);
+        }
+        return uri;
+    }
+
+    /** Whether there is a schema type with a name, as in `xs:integer`, for expressions to use. */
+    private isTypeAvailable(name: string, exprContext: ExprContext): boolean {
+        const match = /^(?:Q\{([^{}]*)\}|([^\s:{}]+):)?([^\s:{}]+)$/.exec(name);
+        if (!match) {
+            throw new XPathDynamicError('XTDE1428', `type-available(): "${name}" is not a valid name`);
+        }
+
+        const [, uri, prefix, localName] = match;
+        let namespace = uri ?? '';
+        if (prefix) {
+            let declaration: string | null | undefined;
+            for (
+                let node = exprContext.instruction;
+                !declaration && node?.nodeType === DOM_ELEMENT_NODE;
+                node = node.parentNode
+            ) {
+                declaration = node.getAttributeValue(`xmlns:${prefix}`);
+            }
+            declaration = declaration || exprContext.knownNamespaces[prefix];
+            if (!declaration) {
+                throw new XPathDynamicError('XTDE1428', `type-available(): the prefix "${prefix}" is not declared`);
+            }
+            namespace = declaration;
+        }
+
+        return namespace.trim() === XS_NAMESPACE &&
+            (getAtomicType(localName) !== undefined || ['anyType', 'anySimpleType', 'untyped'].includes(localName));
     }
 
     /** The root of the tree of a node: a document, or a result tree fragment. */

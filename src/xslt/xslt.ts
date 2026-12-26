@@ -186,6 +186,12 @@ export class Xslt {
      */
     collectionLoader?: (uri?: string) => XNode[] | null;
 
+    /**
+     * Loader used by the `unparsed-text()` and `unparsed-text-available()` XPath functions.
+     * See {@link XsltOptions.textLoader}.
+     */
+    textLoader?: (uri: string, encoding?: string) => string | null;
+
     outputDocument: XDocument;
     outputMethod: 'xml' | 'html' | 'text' | 'name' | 'xhtml' | 'json' | 'adaptive';
     /** Whether neither `xsl:output` nor the options have the output method. */
@@ -376,6 +382,7 @@ export class Xslt {
         });
         this.documentLoader = options.documentLoader;
         this.collectionLoader = options.collectionLoader;
+        this.textLoader = options.textLoader;
         this.streamingProcessor = new StreamingProcessor({
             xPath: this.xPath,
             version: ''
@@ -449,6 +456,8 @@ export class Xslt {
         expressionContext.stylesheetRoot = stylesheet;
         expressionContext.documentLoader = this.documentLoader;
         expressionContext.collectionLoader = this.collectionLoader;
+        expressionContext.textLoader = this.textLoader;
+        expressionContext.stylesheetUri = this.options.stylesheetUri;
 
         if (this.options.parameters.length > 0) {
             for (const parameter of this.options.parameters) {
@@ -479,6 +488,9 @@ export class Xslt {
     protected async xsltProcessContext(context: ExprContext, template: XNode, output?: XNode) {
         if (!context.warningsCallback) {
             context.warningsCallback = this.warningsCallback;
+        }
+        if (template.nodeType === DOM_ELEMENT_NODE) {
+            context.instruction = template;
         }
         if (!this.isXsltElement(template)) {
             // Check if this is an unsupported extension element
@@ -2465,7 +2477,7 @@ export class Xslt {
             sources.set(href, await this.fetchFunction(href));
         }
 
-        const root = this.xmlParser.xmlParse(sources.get(href)).documentElement as XNode | null;
+        const root = this.xmlParser.xmlParse(sources.get(href), href).documentElement as XNode | null;
         if (root && (this.isXsltElement(root, 'stylesheet') || this.isXsltElement(root, 'transform'))) {
             return root;
         }
@@ -2503,6 +2515,7 @@ export class Xslt {
         const stylesheetDocument = this.xmlParser.xmlParse(
             '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"/></xsl:stylesheet>'
         );
+        stylesheetDocument.documentUri = literal.ownerDocument.documentUri;
         const stylesheet = stylesheetDocument.documentElement as XNode;
         domSetAttribute(stylesheet, 'version', version);
 
@@ -2650,6 +2663,7 @@ export class Xslt {
                     const tempContext = new ExprContext([packageRoot]);
                     tempContext.documentLoader = this.documentLoader;
                     tempContext.collectionLoader = this.collectionLoader;
+                    tempContext.textLoader = this.textLoader;
 
                     // We don't need output for package registration, just to process the package definition
                     await this.xsltPackage(tempContext, packageRoot);
@@ -5058,6 +5072,7 @@ export class Xslt {
     ): any {
         // Create a new context for function execution with its own variable scope
         const functionContext = context.createTemplateScope();
+        functionContext.instruction = functionDef;
 
         // Get xsl:param children to bind arguments
         const params: XNode[] = [];
