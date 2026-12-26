@@ -62,6 +62,8 @@ import {
     collectAndExpandTemplates,
     nodeMatchesPattern,
     findNextRules,
+    matchesMode,
+    resolveMode,
     selectBestTemplate,
     emitConflictWarning
 } from './functions';
@@ -773,8 +775,8 @@ export class Xslt {
             return;
         }
 
-        const mode: string | null = xmlGetAttribute(template, 'mode');
-        const effectiveMode = mode || null;
+        const currentTemplate = this.currentTemplateStack[this.currentTemplateStack.length - 1];
+        const effectiveMode = resolveMode(template, currentTemplate?.mode ?? null);
 
         // Collect all templates with their priority metadata
         let expandedTemplates: TemplatePriorityInterface[] = this.collectTemplates(template, effectiveMode);
@@ -3270,9 +3272,7 @@ export class Xslt {
                         const originalForContext = isOverride ? component : undefined;
 
                         // Check if this template matches the requested mode
-                        const templateMode = xmlGetAttribute(templateNode, 'mode') || null;
-                        const effectiveMode = mode || null;
-                        if (effectiveMode !== templateMode) {
+                        if (!matchesMode(templateNode, mode)) {
                             return;
                         }
 

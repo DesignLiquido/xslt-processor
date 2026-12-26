@@ -39,12 +39,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 - [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
 - [ ] `use-when` is ignored.
 
-### Modes
-
-- [ ] More than one mode in `mode` of `xsl:template`.
-- [ ] `#current` and `#default` in `xsl:apply-templates`.
-- [ ] `mode="#all"` in `xsl:template` does not match when `xsl:apply-templates` has no mode.
-
 ### XPath 2.0 operators
 
 - [ ] Node comparisons `<<` and `>>`.
@@ -96,6 +90,7 @@ These are incomplete:
 - [ ] `xsl:evaluate`: `xsl:with-param`.
 - [ ] `xsl:on-empty` and `xsl:on-non-empty` only work inside `xsl:for-each`, `xsl:for-each-group` and `xsl:apply-templates`, not inside elements.
 - [ ] `xsl:mode`: `on-no-match` is ignored.
+- [ ] `default-mode` is ignored: `#default` is always the unnamed mode.
 - [ ] `xsl:copy`: `select`.
 - [ ] `xsl:for-each-group`: `composite`.
 - [ ] `xsl:output`: `html-version`. The HTML5 doctype is not written.

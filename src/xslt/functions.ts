@@ -186,19 +186,59 @@ export function calculateDefaultPriority(
 }
 
 /**
- * Check if a template matches the given mode.
- * A template matches if:
- * - mode is null/undefined and template has no mode attribute
- * - mode is '#all' (matches any template)
- * - template mode equals the given mode
- * - template mode is '#all'
+ * Expands the name of a mode, so that modes are compared by namespace, not by prefix.
+ *
+ * @param name The name, as it is written
+ * @param element The element that has the name, whose namespaces are used
+ * @returns The local name, or `{namespace}local-name` if the name has a prefix
  */
-function matchesMode(template: XNode, mode: string | null): boolean {
-    const templateMode = template.getAttributeValue('mode');
+function expandModeName(name: string, element: XNode): string {
+    const [prefix, localName] = name.split(':');
+    if (localName === undefined) {
+        return name;
+    }
+    const namespaceUri = element.getNamespaceNodes().find((n) => n.nodeName === prefix)?.nodeValue;
+    return namespaceUri ? `{${namespaceUri}}${localName}` : name;
+}
 
-    // If no mode specified in apply-templates, match templates without mode
-    if (!mode) {
-        return !templateMode || templateMode === '#default';
+/**
+ * Finds the mode in which an instruction applies templates.
+ *
+ * @param instruction The `xsl:apply-templates` element
+ * @param currentMode The current mode, for `#current` (null for the default mode)
+ * @returns The expanded name of the mode, or null for the default mode
+ */
+export function resolveMode(instruction: XNode, currentMode: string | null): string | null {
+    const mode = (instruction.getAttributeValue('mode') ?? '').trim();
+    switch (mode) {
+        case '':
+        case '#default':
+        case '#unnamed':
+            return null;
+        case '#current':
+            return currentMode;
+        default:
+            return expandModeName(mode, instruction);
+    }
+}
+
+/**
+ * Check if a template matches the given mode.
+ *
+ * The `mode` attribute of a template is a list of modes, which may have `#default`,
+ * or only `#all`, for all modes (XSLT 2.0 section 6.5).
+ *
+ * @param template The template
+ * @param mode The mode, as returned by `resolveMode` (null for the default mode)
+ */
+export function matchesMode(template: XNode, mode: string | null): boolean {
+    const names = (template.getAttributeValue('mode') ?? '').split(/\s+/).filter((name: string) => name !== '');
+
+    if (names.includes('#all')) {
+        if (names.length > 1) {
+            throw new Error(`XTSE0550: mode="${names.join(' ')}" is not valid: "#all" can't be used with other modes.`);
+        }
+        return true;
     }
 
     // Mode '#all' in apply-templates matches any template
@@ -206,13 +246,10 @@ function matchesMode(template: XNode, mode: string | null): boolean {
         return true;
     }
 
-    // Template with mode '#all' matches any mode
-    if (templateMode === '#all') {
-        return true;
+    if (!mode) {
+        return names.length === 0 || names.includes('#default') || names.includes('#unnamed');
     }
-
-    // Direct mode match
-    return templateMode === mode;
+    return names.some((name: string) => expandModeName(name, template) === mode);
 }
 
 /**

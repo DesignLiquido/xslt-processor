@@ -541,6 +541,8 @@ After version 6.2.0:
 - `<xsl:next-match>` is supported, so its `<xsl:fallback>` no longer runs.
 - In XSLT 2.0 and later, `<xsl:attribute>`, `<xsl:comment>`, `<xsl:processing-instruction>` and `<xsl:message>` use `select`, and `<xsl:attribute>` also uses `separator`. Before, they were ignored. Except in `<xsl:message>`, having both `select` and content is an error.
 - `<xsl:comment>` writes `--` as `- -`, and `<xsl:processing-instruction>` writes `?>` as `? >`, as the standard requires. Before, text from the source document could end the comment or the processing instruction.
+- `mode` of `<xsl:template>` may be a list of modes, and `<xsl:apply-templates>` accepts `#current` and `#default`. Modes with a prefix are compared by namespace.
+- Templates with `mode="#all"` also match when `<xsl:apply-templates>` has no mode, as the XSLT standard requires. Before, they only matched when it had one.
 
 #### Version 2
 
