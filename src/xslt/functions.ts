@@ -440,9 +440,7 @@ export function isItemPattern(pattern: string): boolean {
  * @param xPath The XPath instance.
  */
 export function matchesItemPattern(item: XNode, pattern: string, context: ExprContext, xPath: XPath): boolean {
-    // The parser doesn't accept predicates after `.`.
-    const expression = pattern.trim().replace('.', 'self::node()');
-    return xPath.xPathEvalSequence(expression, context.clone([item], 0)).length > 0;
+    return xPath.xPathEvalSequence(pattern, context.clone([item], 0)).length > 0;
 }
 
 /**

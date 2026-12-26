@@ -554,6 +554,7 @@ After version 6.2.0:
 - In the `select` of `<xsl:sort>`, `position()` is the position of the node before sorting, and `last()` is the number of nodes. Before, both were always 1.
 - `<xsl:function>` elements with the same name and a different number of parameters are different functions. Calling a function with a number of arguments that no definition has is an error. Before, missing arguments were empty strings, and extra ones were ignored.
 - In XSLT 2.0 and later, not giving a value to an `<xsl:param>` with `required="yes"` is an error, and so is having `select` or content in it.
+- In XPath 2.0 and later, `for`, `some` and `every` don't change the context: `.`, `position()` and relative paths mean the same inside and outside them. Use the variable, as in `for $x in item return $x/@id`, which gave nothing before when the variable had a node.
 
 #### Version 2
 
