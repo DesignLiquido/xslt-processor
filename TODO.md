@@ -36,9 +36,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 - [ ] Node comparisons `<<` and `>>`.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
-- [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
-- [ ] A name with a prefix whose local part is an XPath keyword, such as `f:to()`, does not parse.
-- [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
+- [ ] An element name that is an XPath keyword does not parse at the start of a path, as in `to/x` and `/map`. After another step, as in `a/to`, it does.
 - [ ] Name tests with any namespace, such as `*:name`.
 
 ### XPath 2.0 functions
@@ -109,7 +107,6 @@ Documents are always loaded whole into memory.
 
 ### XPath 3.0 and 3.1
 
-- [ ] References to stylesheet functions, such as `for-each($items, f:double#1)`, lose the first argument.
 - [ ] Partial function application, such as `concat(?, 'b')`.
 - [ ] `parse-xml()`, `parse-xml-fragment()`, `json-doc()`, `unparsed-text-lines()`
 - [ ] `function-lookup()`, `transform()`, `random-number-generator()`
