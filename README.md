@@ -205,9 +205,10 @@ const xslt = new Xslt({
 ```
 
 - `stylesheetUri` (`string`, optional): the location of the main stylesheet, such as `https://example.com/styles/main.xsl` or `styles/main.xsl`. The `href` of its `<xsl:import>` and `<xsl:include>` is resolved against it. Without it, they are given to `fetchFunction` as they are written.
-- `documentLoader` (`(uri: string) => XNode | null`, optional): resolves URIs passed to the XPath `document()` function ([XSLT 1.0 §12.1](https://www.w3.org/TR/1999/REC-xslt-19991116#document)). Receives the URI and must return a parsed `XNode` document, or `null`/`undefined` if it can't be loaded (in which case `document()` returns an empty node-set). Not set by default — without it, `document()` only resolves the empty-string URI (`document('')`, the stylesheet itself); any other URI returns an empty node-set.
+- `documentLoader` (`(uri: string) => XNode | null`, optional): resolves URIs passed to the XPath functions `document()` ([XSLT 1.0 §12.1](https://www.w3.org/TR/1999/REC-xslt-19991116#document)), `doc()` and `doc-available()`. It is called once for each URI in a transformation. Receives the URI and must return a parsed `XNode` document, or `null`/`undefined` if it can't be loaded (in which case `document()` returns an empty node-set). Not set by default — without it, `document()` only resolves the empty-string URI (`document('')`, the stylesheet itself); any other URI returns an empty node-set. `doc()` fails with the error `FODC0002` instead of returning an empty node-set.
     - **Must be synchronous** — `document()` is evaluated synchronously during XPath evaluation, so it can't `await` a fetch. Pre-load and cache documents ahead of time if they come from an async source.
     - Inherited automatically by nested contexts (e.g. inside `xsl:for-each`, `xsl:apply-templates`), so it only needs to be set once on the `Xslt` constructor.
+- `collectionLoader` (`(uri?: string) => XNode[] | null`, optional): resolves the URI passed to the XPath `collection()` function, or `undefined` for the default collection. Must return the nodes of the collection, usually parsed documents, or `null`/`undefined` if there is no such collection, which is an error (`FODC0002`). Like `documentLoader`, it must be synchronous. Not set by default.
 
 **`documentLoader` examples:**
 
@@ -555,6 +556,8 @@ After version 6.2.0:
 - `<xsl:function>` elements with the same name and a different number of parameters are different functions. Calling a function with a number of arguments that no definition has is an error. Before, missing arguments were empty strings, and extra ones were ignored.
 - In XSLT 2.0 and later, not giving a value to an `<xsl:param>` with `required="yes"` is an error, and so is having `select` or content in it.
 - In XPath 2.0 and later, `for`, `some` and `every` don't change the context: `.`, `position()` and relative paths mean the same inside and outside them. Use the variable, as in `for $x in item return $x/@id`, which gave nothing before when the variable had a node.
+- `documentLoader` is called once for each URI in a transformation, so `document()` always gives the same nodes for the same URI.
+- The `errors` attribute of `<xsl:catch>` matches the codes of all errors, by namespace, as in `err:FODC0002`. Before, most codes were only matched without the prefix. It accepts lists separated by spaces, and `*:name`.
 
 #### Version 2
 

@@ -435,6 +435,20 @@ All date/time component extraction and timezone functions are implemented:
 
 ---
 
+### String, Comparison and Document Functions ✅
+
+| Function | Description |
+|----------|-------------|
+| `codepoints-to-string($arg)` | String of the given Unicode code points |
+| `string-to-codepoints($arg)` | Unicode code points of a string |
+| `compare($a, $b, $collation?)` | -1, 0 or 1 |
+| `normalize-unicode($arg, $form?)` | Unicode normalization: `NFC` by default, `NFD`, `NFKC` or `NFKD` |
+| `deep-equal($a, $b)` | Whether two sequences have the same content |
+| `doc($uri)` | Document given by the `documentLoader` option. It is an error if there is none |
+| `doc-available($uri)` | Whether `doc()` can give the document |
+| `collection($uri?)` | Nodes given by the `collectionLoader` option |
+| `error($code?, $description?, $object?)` | Stops the transformation, unless `xsl:catch` handles the error |
+
 ### Cardinality Functions ✅
 
 | Function | Description |

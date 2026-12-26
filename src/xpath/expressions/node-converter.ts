@@ -2,6 +2,7 @@ import { ExprContext } from "../expr-context";
 import { XNode } from "../../dom";
 import { XPathContext, XPathResult, createContext } from "../lib/src/context";
 import { XPathNode } from "../lib/src/node";
+import { XPathDynamicError } from "../lib/src/errors";
 import { ItemNode, atomicToString } from "../item-node";
 import { NodeSetValue } from "../values/node-set-value";
 import { StringValue } from "../values/string-value";
@@ -503,31 +504,37 @@ export class NodeConverter {
                 ? (uriOrNodeSet[0]?.textContent || String(uriOrNodeSet[0] || ''))
                 : String(uriOrNodeSet || '');
 
-            if (!uri) {
-                // The empty string always refers to the stylesheet document itself,
-                // regardless of whether a documentLoader is configured.
-                const selfDocument = exprContext.stylesheetRoot ?? exprContext.root;
-                return selfDocument ? [this.adaptXNode(selfDocument)] : [];
-            }
+            // Without the document, the result is an empty node-set
+            const document = this.loadDocument(uri, exprContext, 'document');
+            return document ? [document] : [];
+        };
 
-            // Loading external documents requires a documentLoader to be configured.
-            if (exprContext.documentLoader) {
-                try {
-                    const doc = exprContext.documentLoader(uri);
-                    if (doc) {
-                        const loaded = doc as { documentUri?: string | null };
-                        loaded.documentUri = loaded.documentUri || uri;
-                        return [this.adaptXNode(doc)];
-                    }
-                } catch (e) {
-                    // Document loading failed, return empty node-set
-                    const warn = exprContext.warningsCallback ?? console.warn;
-                    warn(`document() failed to load: ${uri}`, e);
-                }
+        // doc() and doc-available() functions (XPath 2.0). Unlike document(), doc() fails
+        // if there is no such document.
+        functions.doc = (_context: XPathContext, uri: any) => {
+            if (Array.isArray(uri) && uri.length === 0) {
+                return [];
             }
+            const location = this.toXPathString(uri);
+            const document = this.loadDocument(location, exprContext);
+            if (!document) {
+                throw new XPathDynamicError('FODC0002', `doc(): the document "${location}" is not available`);
+            }
+            return [document];
+        };
+        functions['doc-available'] = (_context: XPathContext, uri: any) => !(Array.isArray(uri) && uri.length === 0) &&
+            this.loadDocument(this.toXPathString(uri), exprContext) !== null;
 
-            // Return empty node-set if no document loader or loading failed
-            return [];
+        // collection() function (XPath 2.0)
+        functions.collection = (_context: XPathContext, uri?: any) => {
+            const location = this.toXPathString(uri ?? []) || undefined;
+            const loaded = exprContext.loadedCollections.get(location) ?? exprContext.collectionLoader?.(location);
+            if (!loaded) {
+                const name = location === undefined ? 'default collection' : `collection "${location}"`;
+                throw new XPathDynamicError('FODC0002', `collection(): the ${name} is not available`);
+            }
+            exprContext.loadedCollections.set(location, loaded);
+            return loaded.map((node) => this.adaptXNode(node));
         };
 
         // unparsed-entity-uri() function - XSLT specific (Section 12.4)
@@ -576,6 +583,39 @@ export class NodeConverter {
         }
 
         return functions;
+    }
+
+    /**
+     * Loads a document with the `documentLoader`, only once for each URI.
+     * @param uri The URI. The empty string is the stylesheet itself.
+     * @param exprContext The expression context.
+     * @param reportedAs The function that warns about an error of the loader, if any.
+     * @returns The document, or null if it is not available.
+     */
+    private loadDocument(uri: string, exprContext: ExprContext, reportedAs?: string): XPathNode | null {
+        if (!uri) {
+            const stylesheet = exprContext.stylesheetRoot ?? exprContext.root;
+            return stylesheet ? this.adaptXNode(stylesheet) : null;
+        }
+
+        let document = exprContext.loadedDocuments.get(uri);
+        if (document === undefined) {
+            try {
+                document = exprContext.documentLoader?.(uri) ?? null;
+            } catch (e) {
+                document = null;
+                if (reportedAs) {
+                    const warn = exprContext.warningsCallback ?? console.warn;
+                    warn(`${reportedAs}() failed to load: ${uri}`, e);
+                }
+            }
+            if (document) {
+                const loaded = document as { documentUri?: string | null };
+                loaded.documentUri = loaded.documentUri || uri;
+            }
+            exprContext.loadedDocuments.set(uri, document);
+        }
+        return document ? this.adaptXNode(document) : null;
     }
 
     /** The root of the tree of a node: a document, or a result tree fragment. */

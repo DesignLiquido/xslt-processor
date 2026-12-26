@@ -131,3 +131,61 @@ describe('Date and time functions in a stylesheet', () => {
         }
     });
 });
+
+describe.each(['2.0', '3.0'])('string, sequence and document functions in XSLT %s', (version) => {
+    const loadDocument = (uri: string) => {
+        if (uri === 'broken.xml') {
+            throw new Error('Broken');
+        }
+        return uri === 'a.xml' ? new XmlParser().xmlParse('<a><b/></a>') : null;
+    };
+    const run = async (expression: string, options = {}) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ documentLoader: loadDocument, ...options }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">1<!--c--></i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">` +
+                `<xsl:template match="/">[<xsl:value-of select="${expression}"/>]</xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it.each([
+        ['codepoints-to-string((72, 105))', 'Hi'],
+        ["string-to-codepoints('Hi')", '72 105'],
+        ["compare(/r/i[1], '2')", '-1'],
+        ["string-length(normalize-unicode('e\u0301'))", '1'],
+        ["index-of(/r/i, '1')", '1 3'],
+        ['deep-equal(/r/i[1], /r/i[2])', 'false'],
+        ['deep-equal(/r/i[1], /r/i[3])', 'true'],
+        ["name(doc('a.xml')/a/b)", 'b'],
+        ["name(fn:doc('a.xml')/a/b)", 'b'],
+        ["doc('a.xml') is document('a.xml')", 'true'],
+        ["local-name(doc('')/*)", 'stylesheet'],
+        ['count(doc(()))', '0'],
+        ["doc-available('a.xml'), doc-available('b.xml'), doc-available('broken.xml')", 'true false false'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await run(expression)).toBe(`[${expected}]`);
+    });
+
+    it('doc() and error() stop the transformation', async () => {
+        await expect(run("doc('b.xml')")).rejects.toThrow('FODC0002');
+        await expect(run("error((), 'Broken')")).rejects.toThrow('FOER0000: Broken');
+    });
+
+    it('loads each document once', async () => {
+        const documentLoader = jest.fn(loadDocument);
+        await run("doc-available('a.xml'), doc('a.xml'), document('a.xml')", { documentLoader });
+        expect(documentLoader).toHaveBeenCalledTimes(1);
+    });
+
+    it('collection() uses the collectionLoader', async () => {
+        const nodes = ['<x>1</x>', '<x>2</x>'].map((text) => new XmlParser().xmlParse(text));
+        const collectionLoader = jest.fn((uri?: string) => (uri === undefined || uri === 'c' ? nodes : null));
+        expect(await run('collection()/x, count(collection() | collection())', { collectionLoader })).toBe('[1 2 2]');
+        expect(collectionLoader).toHaveBeenCalledTimes(1);
+        expect(await run("collection('c')/x", { collectionLoader })).toBe('[1 2]');
+        await expect(run("collection('d')", { collectionLoader })).rejects.toThrow('FODC0002');
+        await expect(run('collection()')).rejects.toThrow('FODC0002');
+    });
+});
