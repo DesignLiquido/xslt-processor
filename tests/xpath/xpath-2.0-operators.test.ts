@@ -219,7 +219,6 @@ describe('Aggregate functions', () => {
             ["max(('b', 'c', 'a'))", 'c'],
             ["min(('b', 'c', 'a'))", 'a'],
             ['max((true(), false()))', 'true'],
-            ['avg(//n)', 'NaN'],
             ['distinct-values((1, 2, 1))', '1 2'],
         ])('%s is "%s"', async (expression, expected) => {
             expect(await evaluate(expression, version)).toBe(`[${expected}]`);
@@ -229,6 +228,8 @@ describe('Aggregate functions', () => {
             ["sum((xs:date('2024-05-01'), xs:date('2024-05-03')))", 'sum() of xs:date'],
             ["max((xs:date('2024-05-01'), 1))", 'max() of xs:date and number'],
             ["min(xs:duration('P1D'))", 'min() of xs:duration'],
+            ['avg(//n)', 'FORG0001: avg()'],
+            ["sum((1, 'a'))", 'FORG0006: sum(): "a" is not a number'],
             ["sum((xs:dayTimeDuration('PT1H'), 1))", 'sum() of xs:dayTimeDuration and number'],
         ])('%s is an error', async (expression, message) => {
             await expect(evaluate(expression, version)).rejects.toThrow(message);
