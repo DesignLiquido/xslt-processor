@@ -422,3 +422,56 @@ describe('function-available()', () => {
         expect(await isAvailable("'xml-to-json'", '3.0')).toBe('true');
     });
 });
+
+describe('QNames and namespaces in scope', () => {
+    const source = '<p:r xmlns:p="urn:p" xmlns="urn:d"><p:e at="p:v"/><q xmlns:p="urn:p2"/></p:r>';
+    const stylesheet = (declarations: string, namespaces = 'xmlns:a="urn:p"') =>
+        `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema" ${namespaces}>` +
+        `${declarations}</xsl:stylesheet>`;
+    const run = async (main: string, imported = '') => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ fetchFunction: async () => imported }).xsltProcess(
+            xmlParser.xmlParse(source),
+            xmlParser.xmlParse(stylesheet(main))
+        );
+    };
+    const inTemplate = (content: string) =>
+        run(`<xsl:output method="text"/><xsl:template match="/">${content}</xsl:template>`);
+    const valueOf = (expression: string) => `<xsl:value-of select="${expression}"/>`;
+
+    it.each([
+        ["QName('urn:p', 'b:x') eq xs:QName('a:x')", 'true'],
+        ["resolve-QName(/a:r/a:e/@at, /a:r/a:e) eq xs:QName('a:v')", 'true'],
+        ["namespace-uri-from-QName(resolve-QName('p:x', /a:r/*[2]))", 'urn:p2'],
+        ["namespace-uri-from-QName(resolve-QName('x', /a:r/a:e))", 'urn:d'],
+        ["node-name(/*) eq xs:QName('a:r')", 'true'],
+        ['node-name(/*)', 'p:r'],
+        ['in-scope-prefixes(/a:r/a:e)', 'xml p '],
+        ["'z:x' castable as xs:QName", 'false'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await inTemplate(valueOf(expression))).toBe(expected);
+    });
+
+    it('an unknown prefix is an error', async () => {
+        await expect(inTemplate(valueOf("xs:QName('z:x')"))).rejects.toThrow('FONS0004');
+    });
+
+    it('expressions use the prefixes declared around them', async () => {
+        const content =
+            `<o xmlns:n="urn:p">${valueOf("xs:QName('n:x') eq xs:QName('a:x')")},${valueOf('count(/n:r/n:e)')}</o>,` +
+            `<i xmlns:a="urn:z">${valueOf('count(/a:r)')}</i>,${valueOf('count(/a:r)')}`;
+        expect(await inTemplate(content)).toBe('true,1,0,1');
+    });
+
+    it('each module uses its own prefixes, also in patterns', async () => {
+        const main = '<xsl:import href="b.xsl"/><xsl:output method="text"/>' +
+            '<xsl:template match="/"><xsl:apply-templates select="a:r"/></xsl:template>' +
+            '<xsl:template match="a:e[@at]">main</xsl:template>';
+        const imported = stylesheet(
+            '<xsl:template match="a:r[1]" priority="9">wrong</xsl:template>' +
+            '<xsl:template match="b:r[1]">imported <xsl:value-of select="count(a:e)"/> <xsl:apply-templates select="b:e"/></xsl:template>',
+            'xmlns:a="urn:other" xmlns:b="urn:p"'
+        );
+        expect(await run(main, imported)).toBe('imported 0main');
+    });
+});

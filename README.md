@@ -564,6 +564,9 @@ After version 6.2.0:
 - `replace()` and `tokenize()` fail if the regular expression matches the empty string, and `replace()` fails if the replacement has a `$` that is not before a digit. Write it as `\$`.
 - In XPath 2.0 and later, text that is not a number is an error in `sum()` and `avg()`, and also in `max()` and `min()` if it comes from a node or is together with numbers. Before, the result was `NaN`.
 - `element-available()` and `function-available()` know all the instructions and functions that are supported. `element-available()` gives `false` for names that are not in the XSLT namespace, such as `if` without a prefix.
+- XPath expressions and match patterns use the namespace prefixes declared around them, anywhere in the stylesheet. Before, they only used the ones of the root elements, and a prefix with different namespaces in two modules had the same meaning in both.
+- A prefix that is not declared is an error in `xs:QName()` and in `cast as xs:QName`.
+- `QName()`, `resolve-QName()` and `node-name()` give `xs:QName` values, which are compared by namespace, not strings. Compare them with other names, as in `node-name(.) eq xs:QName('p:item')`, or use `name(.) = 'p:item'` to compare strings.
 
 #### Version 2
 
