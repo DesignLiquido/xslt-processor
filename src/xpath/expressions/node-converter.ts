@@ -334,8 +334,9 @@ export class NodeConverter {
 
         // format-number() function - XSLT specific
         // Signature: format-number(context, number, format, decimalFormatName?)
-        functions['format-number'] = (_context: XPathContext, number: any, format: any, decimalFormatName?: string) => {
-            const settings = exprContext.decimalFormatSettings;
+        functions['format-number'] = (_context: XPathContext, number: any, format: any, decimalFormatName?: any) => {
+            const settings = exprContext.findDecimalFormat?.(this.toXPathString(decimalFormatName))
+                ?? exprContext.decimalFormatSettings;
             return this.formatXsltNumberPicture(
                 this.toXPathNumber(number, exprContext.xsltVersion),
                 this.toXPathString(format),
