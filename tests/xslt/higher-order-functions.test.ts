@@ -104,3 +104,28 @@ describe('Higher-Order Functions (XSLT 3.0)', () => {
         assert(result.includes('<value>42</value>'), `Expected to find '<value>42</value>', got: ${result}`);
     });
 });
+
+describe('references to stylesheet functions', () => {
+    const evaluate = async (expression: string) => {
+        const xmlParser = new XmlParser();
+        const definition = (name: string, result: string) =>
+            `<xsl:function name="${name}"><xsl:param name="x"/><xsl:sequence select="${result}"/></xsl:function>`;
+        return new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r/>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" exclude-result-prefixes="f">
+                ${definition('f:double', '$x * 2')}${definition('f:to', '$x + 1')}
+                <xsl:template match="/"><o><xsl:value-of select="${expression}"/></o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('pass all the arguments', async () => {
+        assert.equal(await evaluate('for-each((1, 2), f:double#1)'), '<o>2 4</o>');
+        assert.equal(await evaluate('let $g := f:double#1 return $g(5)'), '<o>10</o>');
+    });
+
+    it('accept a keyword as local name', async () => {
+        assert.equal(await evaluate('for-each((f:to(1), 5), f:to#1)'), '<o>3 6</o>');
+    });
+});

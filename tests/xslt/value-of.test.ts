@@ -196,6 +196,10 @@ describe('xsl:value-of', () => {
             await assert.rejects(transform('2.0', '<xsl:value-of select="root/a">x</xsl:value-of>'), /XTSE0870/);
         });
 
+        it('accepts comments and whitespace together with a select attribute', async () => {
+            assert.equal(await transform('2.0', '<xsl:value-of select="root/a[1]"> <!-- c --> </xsl:value-of>'), '<r>1</r>');
+        });
+
         it('requires a select attribute in XSLT 1.0', async () => {
             await assert.rejects(transform('1.0', '<xsl:value-of/>'), /XTSE0010/);
         });

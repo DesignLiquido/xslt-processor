@@ -61,8 +61,18 @@ export class ExprContext {
      */
     systemProperties?: { [name: string]: string };
 
+    /** Loader for the collection() function. */
+    collectionLoader?: (uri?: string) => XNode[] | null;
+
     /**
-     * Document loader function for the document() function.
+     * The documents and collections already loaded, by URI. The same URI always gives the
+     * same nodes. Shared by the contexts of a transformation.
+     */
+    loadedDocuments: Map<string, XNode | null>;
+    loadedCollections: Map<string | undefined, XNode[]>;
+
+    /**
+     * Document loader function for the document(), doc() and doc-available() functions.
      * Takes a URI and returns an XNode document, or null if loading fails.
      */
     documentLoader?: (uri: string) => XNode | null;
@@ -160,7 +170,7 @@ export class ExprContext {
 
     /**
      * User-defined XSLT functions from xsl:function declarations.
-     * Maps QName (namespace:localname) to function definition info.
+     * Maps the name and the number of parameters, as in `f:name#2`, to function definition info.
      */
     userDefinedFunctions?: Map<string, {
         functionDef: XNode;
@@ -212,6 +222,9 @@ export class ExprContext {
         this.knownNamespaces = opt_knownNamespaces || {};
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
         this.documentLoader = opt_parent?.documentLoader;
+        this.collectionLoader = opt_parent?.collectionLoader;
+        this.loadedDocuments = opt_parent?.loadedDocuments ?? new Map();
+        this.loadedCollections = opt_parent?.loadedCollections ?? new Map();
         this.currentDateTime = opt_parent?.currentDateTime ?? new Date();
 
         this.parent = opt_parent || null;

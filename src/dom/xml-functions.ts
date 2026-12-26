@@ -16,6 +16,7 @@ import { domGetAttributeValue } from './functions';
 import { XNode } from './xnode';
 import { XDocument } from './xdocument';
 import { XmlOutputOptions } from './xml-output-options';
+import { getEncodingRepertoire } from './output-encoding';
 import { XBrowserNode } from './xbrowser-node';
 
 /**
@@ -316,24 +317,41 @@ function xmlIsCdataSectionElement(element: XNode, options: XmlOutputOptions): bo
 
 /**
  * Writes the characters that the output encoding doesn't have as character references.
- * Encodings other than US-ASCII and ISO-8859-1 are taken as having all of them.
  * @param text The text, already escaped.
  * @param options XML output options.
+ * @param wrap Applied to each reference.
  */
-function xmlEscapeUnencodable(text: string, options: XmlOutputOptions): string {
-    const encoding = (options.encoding || '').toLowerCase();
-    let limit: number;
-    if (encoding === 'us-ascii' || encoding === 'ascii') {
-        limit = 0x7f;
-    } else if (encoding === 'iso-8859-1' || encoding === 'latin1') {
-        limit = 0xff;
-    } else {
+function xmlEscapeUnencodable(
+    text: string,
+    options: XmlOutputOptions,
+    wrap: (reference: string) => string = (reference) => reference
+): string {
+    const repertoire = options.encoding ? getEncodingRepertoire(options.encoding) : null;
+    if (!repertoire) {
         return text;
     }
-    return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0080-\uFFFF]/g, (character) => {
-        const codePoint = character.codePointAt(0)!;
-        return codePoint > limit ? `&#${codePoint};` : character;
-    });
+    const encode = (character: string): string => {
+        if (repertoire.has(character)) {
+            return character;
+        }
+        return wrap(`&#${character.codePointAt(0)};`);
+    };
+    return text.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\u0080-\uFFFF]/g, encode);
+}
+
+/**
+ * Whether an element of the output is written by the rules of HTML. In the `html` output
+ * method, elements in a namespace, such as those of SVG, are written as XML (XSLT 1.0
+ * section 16.2). XHTML elements are not, since HTML 5 has them in that namespace.
+ * @param element An element of the output.
+ * @param options XML output options.
+ */
+function xmlIsHtmlElement(element: XNode, options: XmlOutputOptions): boolean {
+    if (options.outputMethod !== 'html' || element.prefix) {
+        return false;
+    }
+    const namespaceUri = element.getNamespaceNodes().find((n) => n.nodeName === '')?.nodeValue;
+    return !namespaceUri || namespaceUri === 'http://www.w3.org/1999/xhtml';
 }
 
 /**
@@ -548,10 +566,11 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
     // HTML doesn't recognize references in these elements, so their text is not escaped.
     const isRawText = options.outputMethod === 'html' && ['script', 'style'].includes(node.nodeName.toLowerCase());
     const isCdataSection = xmlIsCdataSectionElement(node, options);
-    if (childNodes.length === 0) {
-        if (options.outputMethod === 'html' && HTML_VOID_ELEMENTS.includes(node.nodeName)) {
+    if (childNodes.every((child) => child.nodeType === DOM_TEXT_NODE && !child.nodeValue)) {
+        const isHtmlElement = xmlIsHtmlElement(node, options);
+        if (isHtmlElement && HTML_VOID_ELEMENTS.includes(node.nodeName.toLowerCase())) {
             buffer.push('>');
-        } else if (options.selfClosingTags) {
+        } else if (options.selfClosingTags && childNodes.length === 0 && !isHtmlElement) {
             buffer.push('/>');
         } else {
             buffer.push(`></${xmlFullNodeName(node)}>`);
@@ -582,7 +601,13 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
                     buffer.push(text);
                 } else if (text) {
                     // `]]>` can't be inside a section: it is split between two.
-                    buffer.push(`<![CDATA[${text.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`);
+                    // Neither can references.
+                    const content = xmlEscapeUnencodable(
+                        text.replace(/]]>/g, ']]]]><![CDATA[>'),
+                        options,
+                        (reference) => `]]>${reference}<![CDATA[`
+                    );
+                    buffer.push(`<![CDATA[${content}]]>`.replace(/<!\[CDATA\[]]>/g, ''));
                 }
                 continue;
             }

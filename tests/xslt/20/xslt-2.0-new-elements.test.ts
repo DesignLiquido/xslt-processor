@@ -423,3 +423,40 @@ describe('xsl:namespace (XSLT 2.0)', () => {
         assert.ok(outXmlString.includes('xmlns:custom="http://custom.example.com"'));
     });
 });
+
+describe('xsl:function with the same name and another number of parameters', () => {
+    const transform = async (body: string, functions: string, files: Record<string, string> = {}) => {
+        const xmlParser = new XmlParser();
+        const wrap = (content: string) =>
+            `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" exclude-result-prefixes="f">${content}</xsl:stylesheet>`;
+        return new Xslt({ fetchFunction: async (uri: string) => wrap(files[uri]) }).xsltProcess(
+            xmlParser.xmlParse('<r/>'),
+            xmlParser.xmlParse(wrap(`${functions}<xsl:template match="/"><o>${body}</o></xsl:template>`))
+        );
+    };
+    const none = '<xsl:function name="f:a"><xsl:sequence select="0"/></xsl:function>';
+    const one = '<xsl:function name="f:a"><xsl:param name="x"/><xsl:sequence select="$x"/></xsl:function>';
+    const two = '<xsl:function name="f:a"><xsl:param name="x"/><xsl:param name="y"/><xsl:sequence select="f:a($x) + $y"/></xsl:function>';
+
+    it('calls the one with as many parameters as arguments', async () => {
+        assert.equal(
+            await transform('<xsl:value-of select="f:a(), f:a(1), f:a(1, 2)"/>', none + one + two),
+            '<o>0 1 3</o>'
+        );
+    });
+
+    it('does not hide the ones of an imported stylesheet', async () => {
+        assert.equal(
+            await transform(
+                '<xsl:value-of select="f:a(), f:a(1)"/>',
+                `<xsl:import href="a.xsl"/>${one}`,
+                { 'a.xsl': none + one.replace('select="$x"', 'select="9"') }
+            ),
+            '<o>0 1</o>'
+        );
+    });
+
+    it('rejects a call with another number of arguments', async () => {
+        await assert.rejects(transform('<xsl:value-of select="f:a(1, 2)"/>', none + one), /XPST0017.*f:a with 2/);
+    });
+});

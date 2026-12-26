@@ -1,3 +1,5 @@
+import assert from 'assert';
+
 import { Xslt, XmlParser } from '../../src/index';
 
 describe('xsl:template match patterns', () => {
@@ -93,5 +95,36 @@ describe('xsl:template match patterns', () => {
             );
             expect(result).toBe('GG');
         });
+    });
+});
+
+describe('templates for atomic values (XSLT 3.0)', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('match with a pattern that starts with a dot', async () => {
+        assert.equal(
+            await transform(`<xsl:apply-templates select="(1, 'a', /r/i[1])"/>`,
+                '3.0',
+                '<xsl:template match=".[. instance of xs:integer]">[<xsl:value-of select="."/>]</xsl:template>' +
+                '<xsl:template match=".">(<xsl:value-of select="."/>)</xsl:template><xsl:template match="i">I</xsl:template>'),
+            '<o>[1](a)I</o>'
+        );
+    });
+
+    it('do not match with text(), and the built-in template writes the value', async () => {
+        assert.equal(
+            await transform('<xsl:apply-templates select="(1, 2)"/>', '3.0', '<xsl:template match="text()">T</xsl:template>'),
+            '<o>12</o>'
+        );
     });
 });

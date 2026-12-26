@@ -26,7 +26,7 @@ describe('xsl:output', () => {
             ['version="1.1" omit-xml-declaration="no"', '<?xml version="1.1" encoding="UTF-8"?>\n<o/>'],
             ['standalone="yes"', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<o/>'],
             ['omit-xml-declaration="yes"', '<o/>'],
-            ['method="html" omit-xml-declaration="no"', '<o/>'],
+            ['method="html" omit-xml-declaration="no"', '<o></o>'],
             ['method="text" omit-xml-declaration="no"', '']
         ])('%s', async (attributes, expected) => {
             expect(await transform(`<xsl:output ${attributes}/>`, '<o/>')).toBe(expected);
@@ -39,7 +39,7 @@ describe('xsl:output', () => {
             ['doctype-public="-//O" doctype-system="o.dtd"', '<!DOCTYPE o PUBLIC "-//O" "o.dtd">\n<o/>'],
             // XML requires a system identifier.
             ['doctype-public="-//O"', '<o/>'],
-            ['method="html" doctype-public="-//O"', '<!DOCTYPE html PUBLIC "-//O">\n<o/>'],
+            ['method="html" doctype-public="-//O"', '<!DOCTYPE html PUBLIC "-//O">\n<o></o>'],
             ['method="text" doctype-system="o.dtd"', '']
         ])('%s', async (attributes, expected) => {
             expect(await transform(`<xsl:output ${attributes}/>`, '<o/>')).toBe(expected);
@@ -92,13 +92,75 @@ describe('xsl:output', () => {
         it.each([
             ['UTF-8', result],
             ['ISO-8859-1', '<o a="é&#8364;">é&#8364;&#128512;</o>'],
-            ['US-ASCII', '<o a="&#233;&#8364;">&#233;&#8364;&#128512;</o>']
+            ['US-ASCII', '<o a="&#233;&#8364;">&#233;&#8364;&#128512;</o>'],
+            ['windows-1252', '<o a="é€">é€&#128512;</o>'],
+            ['ISO-8859-2', '<o a="é&#8364;">é&#8364;&#128512;</o>'],
+            ['ISO-8859-9', '<o a="é&#8364;">é&#8364;&#128512;</o>'],
+            ['windows-1251', '<o a="&#233;€">&#233;€&#128512;</o>'],
+            ['Shift_JIS', '<o a="&#233;&#8364;">&#233;&#8364;&#128512;</o>'],
+            ['GB18030', result],
+            ['unknown', result]
         ])('writes the characters that %s does not have as references', async (encoding, expected) => {
             expect(await transform(`<xsl:output encoding="${encoding}"/>`, result)).toBe(expected);
         });
     });
 
+    it('keeps the characters of encodings with more than one byte', async () => {
+        expect(await transform('<xsl:output encoding="Shift_JIS"/>', '<o>日本한</o>')).toBe('<o>日本&#54620;</o>');
+        expect(await transform('<xsl:output encoding="EUC-KR"/>', '<o>한é</o>')).toBe('<o>한&#233;</o>');
+    });
+
+    it('writes references outside CDATA sections', async () => {
+        const output = '<xsl:output encoding="US-ASCII" cdata-section-elements="o"/>';
+        expect(await transform(output, '<o>aéb</o>')).toBe('<o><![CDATA[a]]>&#233;<![CDATA[b]]></o>');
+    });
+
+    describe('default method', () => {
+        it.each([
+            ['<html><br/></html>', '<html><br></html>'],
+            ['<HTML><br/></HTML>', '<HTML><br></HTML>'],
+            ['<xsl:comment>c</xsl:comment><html><br/></html>', '<!--c--><html><br></html>'],
+            ['<div><br/></div>', '<div><br/></div>'],
+            ['x<html><br/></html>', 'x<html><br/></html>'],
+            [
+                '<html xmlns="http://www.w3.org/1999/xhtml"><br/></html>',
+                '<html xmlns="http://www.w3.org/1999/xhtml"><br/></html>'
+            ]
+        ])('%s', async (result, expected) => {
+            expect(await transform('', result)).toBe(expected);
+        });
+
+        it('is not used when the method is given', async () => {
+            const result = '<html><br/></html>';
+            expect(await transform('<xsl:output method="xml"/>', result)).toBe(result);
+            expect(await transform('', result, new Xslt({ outputMethod: 'xml' }))).toBe(result);
+        });
+
+        it('is found for each result document', async () => {
+            const xslt = new Xslt();
+            await transform('', '<o/><xsl:result-document href="a"><html><br/></html></xsl:result-document>', xslt);
+            expect(xslt.getResultDocuments().get('a')).toBe('<html><br></html>');
+        });
+    });
+
     describe('html method', () => {
+        it.each([
+            ['<p/>', '<p></p>'],
+            ['<script src="a.js"/>', '<script src="a.js"></script>'],
+            ['<DIV><BR/></DIV>', '<DIV><BR></DIV>'],
+            ['<div><hr/><frame/><basefont/></div>', '<div><hr><frame><basefont></div>'],
+            ['<br><xsl:value-of select="x"/></br>', '<br>'],
+            ['<p xmlns="http://www.w3.org/1999/xhtml"><br/><b/></p>', '<p><br><b></b></p>'],
+            // Elements in other namespaces are written as XML.
+            [
+                '<p><svg xmlns="http://www.w3.org/2000/svg"><path/><link/></svg></p>',
+                '<p><svg xmlns="http://www.w3.org/2000/svg"><path/><link/></svg></p>'
+            ],
+            ['<s:g xmlns:s="urn:s"><s:br/></s:g>', '<s:g xmlns:s="urn:s"><s:br/></s:g>']
+        ])('writes empty elements as HTML: %s', async (result, expected) => {
+            expect(await transform('<xsl:output method="html"/>', result)).toBe(expected);
+        });
+
         it('does not escape the content of script and style', async () => {
             const result = '<div><script>if (a &lt; b &amp;&amp; c) {}</script><style>a &gt; b</style><p>&lt;</p></div>';
             expect(await transform('<xsl:output method="html"/>', result)).toBe(

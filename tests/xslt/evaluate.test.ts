@@ -363,3 +363,24 @@ describe('xsl:evaluate (XSLT 3.0)', () => {
         });
     });
 });
+
+describe('xsl:evaluate with atomic values', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('uses a value as the context item, and writes sequences', async () => {
+        assert.equal(
+            await transform(`<xsl:evaluate xpath="'. + 1'" context-item="4"/>|<xsl:evaluate xpath="'(1, 2)'"/>`, '3.0'),
+            '<o>5|1 2</o>'
+        );
+    });
+});

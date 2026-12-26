@@ -406,4 +406,12 @@ describe('xsl:attribute-set', () => {
             expect(await transform('<h1 xsl:exclude-result-prefixes="xsl">Hi</h1>')).toBe('<h1>Hi</h1>');
         });
     });
+
+    it('should use select and separator of xsl:attribute', async () => {
+        const stylesheet = `<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="2.0">
+            <xsl:attribute-set name="s"><xsl:attribute name="k" select="1 to 3" separator="-"/></xsl:attribute-set>
+            <xsl:template match="/"><o xsl:use-attribute-sets="s"/></xsl:template>
+        </xsl:stylesheet>`;
+        expect(await xslt.xsltProcess(xmlParser.xmlParse('<r/>'), xmlParser.xmlParse(stylesheet))).toBe('<o k="1-2-3"/>');
+    });
 });

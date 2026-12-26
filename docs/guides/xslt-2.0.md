@@ -55,6 +55,7 @@ XSLT 2.0 (published 2007) is a major upgrade from XSLT 1.0, introducing:
 | `xsl:result-document` | ✅ Complete | Multiple output document support |
 | `xsl:perform-sort` | ✅ Complete | Standalone sequence sorting |
 | `xsl:namespace` | ✅ Complete | Dynamic namespace node creation |
+| `xsl:next-match` | ✅ Complete | Applies the next template that matches the same node |
 
 ---
 
@@ -86,6 +87,7 @@ Construct a sequence from any items (nodes, atomic values, or mixed).
 - Returns the result of evaluating `select` directly
 - Does NOT create a document fragment (unlike `xsl:copy-of`)
 - Essential for returning atomic values from templates
+- Adjacent atomic values are separated by a space: `1 to 3` writes `1 2 3`
 
 ---
 
@@ -153,6 +155,9 @@ Group items and process each group. The most powerful grouping mechanism in any 
 **Context Functions**:
 - `current-group()` - Returns all items in current group
 - `current-grouping-key()` - Returns the key of current group
+- `position()` and `last()` - Return the position of the current group and the number of groups
+
+**Sorting**: add `xsl:sort` to sort the groups. Its `select` can use the functions above, as in `<xsl:sort select="count(current-group())"/>`.
 
 **Example: Group by Category**:
 
@@ -205,6 +210,7 @@ Define reusable functions callable from XPath expressions.
 **Key Points**:
 - Function name must be in a non-default namespace (e.g., `my:functionName`)
 - Parameters are defined with `xsl:param` elements
+- Functions with the same name and a different number of parameters are different functions
 - Return value is specified with `xsl:sequence select="..."`
 - Functions are called synchronously from XPath expressions
 
@@ -281,6 +287,25 @@ Create a namespace node in the output.
 - If `select` is not provided, namespace URI comes from child content
 - Empty `name` creates a default namespace
 - Must be used within an element constructor
+
+---
+
+### xsl:next-match ✅
+
+Applies to the current node the template that would have been chosen if the current one didn't exist: the next one by import precedence, by priority, and by position in the stylesheet. If there is none, the built-in template is used.
+
+```xml
+<xsl:template match="note">
+  <p><xsl:apply-templates/></p>
+</xsl:template>
+
+<!-- Has a higher priority, because of the predicate -->
+<xsl:template match="note[@important]">
+  <div class="important"><xsl:next-match/></div>
+</xsl:template>
+```
+
+Parameters are passed with `xsl:with-param`. Inside `xsl:for-each` and other instructions that change the current node, it is an error (XTDE0560).
 
 ---
 
@@ -409,6 +434,20 @@ All date/time component extraction and timezone functions are implemented:
 | `lang($testlang, $node?)` | Test language |
 
 ---
+
+### String, Comparison and Document Functions ✅
+
+| Function | Description |
+|----------|-------------|
+| `codepoints-to-string($arg)` | String of the given Unicode code points |
+| `string-to-codepoints($arg)` | Unicode code points of a string |
+| `compare($a, $b, $collation?)` | -1, 0 or 1 |
+| `normalize-unicode($arg, $form?)` | Unicode normalization: `NFC` by default, `NFD`, `NFKC` or `NFKD` |
+| `deep-equal($a, $b)` | Whether two sequences have the same content |
+| `doc($uri)` | Document given by the `documentLoader` option. It is an error if there is none |
+| `doc-available($uri)` | Whether `doc()` can give the document |
+| `collection($uri?)` | Nodes given by the `collectionLoader` option |
+| `error($code?, $description?, $object?)` | Stops the transformation, unless `xsl:catch` handles the error |
 
 ### Cardinality Functions ✅
 

@@ -482,3 +482,81 @@ describe('xsl:for-each-group (XSLT 2.0)', () => {
         });
     });
 });
+
+describe('xsl:for-each-group with atomic values', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('groups values with group-by and group-adjacent', async () => {
+        assert.equal(
+            await transform('<xsl:for-each-group select="1 to 5" group-by=". mod 2"><g k="{current-grouping-key()}"><xsl:value-of select="current-group()"/></g></xsl:for-each-group>'),
+            '<o><g k="1">1 3 5</g><g k="0">2 4</g></o>'
+        );
+        assert.equal(
+            await transform(`<xsl:for-each-group select="('a', 'a', 'b', 'a')" group-adjacent="."><g k="{current-grouping-key()}" n="{count(current-group())}"/></xsl:for-each-group>`),
+            '<o><g k="a" n="2"/><g k="b" n="1"/><g k="a" n="1"/></o>'
+        );
+    });
+
+    it('groups values with group-starting-with and group-ending-with', async () => {
+        assert.equal(
+            await transform('<xsl:for-each-group select="1 to 5" group-starting-with=".[. mod 2 = 0]"><g><xsl:value-of select="current-group()"/></g></xsl:for-each-group>', '3.0'),
+            '<o><g>1</g><g>2 3</g><g>4 5</g></o>'
+        );
+        assert.equal(
+            await transform('<xsl:for-each-group select="1 to 5" group-ending-with=".[. mod 2 = 0]"><g><xsl:value-of select="current-group()"/></g></xsl:for-each-group>', '3.0'),
+            '<o><g>1 2</g><g>3 4</g><g>5</g></o>'
+        );
+    });
+
+    it('puts an item in the group of each of its keys', async () => {
+        assert.equal(
+            await transform(`<xsl:for-each-group select="/r/i" group-by="(@k, 'all')"><g k="{current-grouping-key()}"><xsl:value-of select="current-group()"/></g></xsl:for-each-group>`),
+            '<o><g k="a">1 3</g><g k="all">1 2 3</g><g k="b">2</g></o>'
+        );
+        assert.equal(
+            await transform('<xsl:for-each-group select="/r/i" group-by="@missing"><g/></xsl:for-each-group>'),
+            '<o/>'
+        );
+    });
+
+    it('has the key of the inner group, even if it is zero', async () => {
+        assert.equal(
+            await transform('<xsl:for-each-group select="5" group-by="7"><xsl:for-each-group select="1 to 2" group-by="0"><g k="{current-grouping-key()}"/></xsl:for-each-group></xsl:for-each-group>'),
+            '<o><g k="0"/></o>'
+        );
+    });
+
+    describe('with xsl:sort', () => {
+        const groups = (sort: string, select = '/r/i', groupBy = '@k') => transform(
+            `<xsl:for-each-group select="${select}" group-by="${groupBy}">${sort}<g k="{current-grouping-key()}" p="{position()}/{last()}"><xsl:value-of select="current-group()"/></g></xsl:for-each-group>`
+        );
+
+        it('gives the position and the number of groups without it', async () => {
+            assert.equal(await groups(''), '<o><g k="a" p="1/2">1 3</g><g k="b" p="2/2">2</g></o>');
+        });
+
+        it('sorts by the key, by the content and by the position of the groups', async () => {
+            const expected = '<o><g k="b" p="1/2">2</g><g k="a" p="2/2">1 3</g></o>';
+            assert.equal(await groups('<xsl:sort select="current-grouping-key()" order="descending"/>'), expected);
+            assert.equal(await groups('<xsl:sort select="count(current-group())"/>'), expected);
+            assert.equal(await groups('<xsl:sort select="position()" order="descending"/>'), expected);
+        });
+
+        it('sorts groups that start with the same item', async () => {
+            assert.equal(
+                await groups('<xsl:sort select="current-grouping-key()"/>', '/r/i', "('z', @k)"),
+                '<o><g k="a" p="1/3">1 3</g><g k="b" p="2/3">2</g><g k="z" p="3/3">1 2 3</g></o>'
+            );
+        });
+    });
+});

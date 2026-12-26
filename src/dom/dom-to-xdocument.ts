@@ -27,6 +27,7 @@ import { XNode } from './xnode';
 export function domDocumentToXDocument(nativeNode: Document | Node): XDocument {
     if (nativeNode.nodeType === DOM_DOCUMENT_NODE) {
         const xDoc = new XDocument();
+        xDoc.documentUri = (nativeNode as Document).documentURI || null;
         const childNodes = nativeNode.childNodes;
         for (let i = 0; i < childNodes.length; i++) {
             if (childNodes[i].nodeType === DOM_DOCUMENT_TYPE_NODE) {

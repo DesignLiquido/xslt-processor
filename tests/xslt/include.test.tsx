@@ -56,7 +56,7 @@ describe('xsl:include', () => {
             '<html>\n' +
             '  <head>\n' +
             '    <link rel="stylesheet" type="text/css" href="style.css">\n' +
-            '    <title/>\n' +
+            '    <title></title>\n' +
             '  </head>\n' +
             '  <body>\n' +
             '    <div id="container">\n' +

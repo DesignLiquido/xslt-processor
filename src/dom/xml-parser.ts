@@ -10,7 +10,7 @@ import {
     domCreateProcessingInstruction
 } from './functions';
 
-import { findDocumentTypeEnd, parseDocumentType } from './document-type';
+import { expandEntities, findDocumentTypeEnd, parseDocumentType } from './document-type';
 import { XDocument } from './xdocument';
 import {
     XML10_ATTRIBUTE,
@@ -47,14 +47,28 @@ export class XmlParser {
      * It verifies whether the document seems to be HTML.
      * HTML is a special case if XML and it should be parsed differently.
      * @param xmlOrHtml The XML or HTML content to be parsed.
+     * @param documentUri The location of the document, if known. `unparsed-entity-uri()`
+     * resolves relative URIs against it.
      * @returns A DOM document.
      */
-    xmlParse(xmlOrHtml: string): XDocument {
-        if (xmlOrHtml.toUpperCase().startsWith('<!DOCTYPE HTML')) {
-            return this.htmlParse(xmlOrHtml);
-        }
+    xmlParse(xmlOrHtml: string, documentUri: string | null = null): XDocument {
+        const xmlDocument = xmlOrHtml.toUpperCase().startsWith('<!DOCTYPE HTML')
+            ? this.htmlParse(xmlOrHtml)
+            : this.xmlStrictParse(xmlOrHtml);
+        xmlDocument.documentUri = documentUri;
+        return xmlDocument;
+    }
 
-        return this.xmlStrictParse(xmlOrHtml);
+    /**
+     * Adds the attributes that the document type declares with a default value,
+     * and that the element doesn't have.
+     */
+    private addDefaultAttributes(node: XNode, xmlDocument: XDocument): void {
+        xmlDocument.doctype?.attributeDefaults.get(node.nodeName)?.forEach((value, name) => {
+            if (!node.childNodes.some((n) => n.nodeType === DOM_ATTRIBUTE_NODE && n.nodeName === name)) {
+                domSetAttribute(node, name, value);
+            }
+        });
     }
 
     /**
@@ -175,6 +189,7 @@ export class XmlParser {
                             const val = htmlEntityDecode(attribute[5] || attribute[7] || '');
                             domSetAttribute(node, attribute[1], val);
                         }
+                        this.addDefaultAttributes(node, xmlDocument);
 
                         node.siblingPosition = parent.childNodes.length;
                         domAppendChild(parent, node);
@@ -208,6 +223,9 @@ export class XmlParser {
                         }
                     } else if (htmlText.slice(i + 1, i + 9) === '!DOCTYPE') {
                         i = this.parseDocumentTypeAt(htmlText, i, xmlDocument, parent);
+                        if (parent === root && xmlDocument.doctype) {
+                            htmlText = htmlText.slice(0, i + 1) + expandEntities(htmlText.slice(i + 1), xmlDocument.doctype.entities);
+                        }
                     } else {
                         tag = true;
                     }
@@ -283,6 +301,7 @@ export class XmlParser {
                         const val = htmlEntityDecode(attribute[5] || attribute[7] || '');
                         domSetAttribute(node, attribute[1], val);
                     }
+                    this.addDefaultAttributes(node, xmlDocument);
 
                     node.siblingPosition = parent.childNodes.length;
                     domAppendChild(parent, node);
@@ -354,6 +373,9 @@ export class XmlParser {
                     }
                 } else if (xml.slice(i + 1, i + 9) === '!DOCTYPE') { // "!DOCTYPE" can be used in a XSLT template.
                     i = this.parseDocumentTypeAt(xml, i, xmlDocument, parent);
+                    if (parent === root && xmlDocument.doctype) {
+                        xml = xml.slice(0, i + 1) + expandEntities(xml.slice(i + 1), xmlDocument.doctype.entities);
+                    }
                 } else {
                     tag = true;
                 }

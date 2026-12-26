@@ -369,6 +369,32 @@ describe('xsl:processing-instruction', () => {
             'Processing instruction target cannot be "xml"'
         );
     });
+    describe('data', () => {
+        const transform = (instruction: string) =>
+            xslt.xsltProcess(
+                xmlParser.xmlParse('<r/>'),
+                xmlParser.xmlParse(`<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                    <xsl:template match="/"><o>${instruction}</o></xsl:template>
+                </xsl:stylesheet>`)
+            );
+
+        it('comes from select', async () => {
+            expect(await transform('<xsl:processing-instruction name="t" select="1 to 3"/>')).toBe('<o><?t 1 2 3?></o>');
+        });
+
+        it('cannot come from both select and content', async () => {
+            await expect(
+                transform('<xsl:processing-instruction name="t" select="1">x</xsl:processing-instruction>')
+            ).rejects.toThrow('XTSE0880');
+        });
+
+        it('cannot end the processing instruction', async () => {
+            expect(await transform('<xsl:processing-instruction name="t">a?&gt;b</xsl:processing-instruction>')).toBe(
+                '<o><?t a? >b?></o>'
+            );
+        });
+    });
+
     describe('processing instructions in the source document', () => {
         it('are nodes the processing-instruction() test selects', async () => {
             const xml = xmlParser.xmlParse('<?xml version="1.0"?><r><?pi some data?><?other?></r>');

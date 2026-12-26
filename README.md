@@ -120,8 +120,8 @@ const xslt = new Xslt(options);
 
 - `cData` (`boolean`, default `true`): resolves CDATA elements in the output. Content under CDATA is resolved as text. This overrides `escape` for CDATA content.
 - `escape` (`boolean`, default `true`): replaces symbols like `<`, `>`, `&` and `"` by the corresponding [HTML/XML entities](https://www.tutorialspoint.com/xml/xml_character_entities.htm). Can be overridden by `disable-output-escaping`, that also does the opposite, unescaping `&gt;` and `&lt;` by `<` and `>`, respectively. Ignored by the `text` output method, which always writes characters as they are.
-- `selfClosingTags` (`boolean`, default `true`): Self-closes tags that don't have inner elements, if `true`. For instance, `<test></test>` becomes `<test />`.
-- `outputMethod` (`string`, default `xml`): Specifies the default output method. If `<xsl:output>` is declared in your XSLT file, this will be overridden. Valid values: `xml`, `html`, `text`, `xhtml`, `json`, `adaptive`.
+- `selfClosingTags` (`boolean`, default `true`): Self-closes tags that don't have inner elements, if `true`. For instance, `<test></test>` becomes `<test/>`. The `html` output method ignores it for HTML elements, which are always written as in `<p></p>` or `<br>`.
+- `outputMethod` (`string`): Specifies the default output method. Without it, the method is `html` if the document element of the result is `html`, in no namespace, and `xml` otherwise. If `<xsl:output>` is declared in your XSLT file, this will be overridden. Valid values: `xml`, `html`, `text`, `xhtml`, `json`, `adaptive`.
 - `parameters` (`array`, default `[]`): external parameters that you want to use.
     - `name`: the parameter name;
     - `namespaceUri` (optional): the namespace;
@@ -205,9 +205,10 @@ const xslt = new Xslt({
 ```
 
 - `stylesheetUri` (`string`, optional): the location of the main stylesheet, such as `https://example.com/styles/main.xsl` or `styles/main.xsl`. The `href` of its `<xsl:import>` and `<xsl:include>` is resolved against it. Without it, they are given to `fetchFunction` as they are written.
-- `documentLoader` (`(uri: string) => XNode | null`, optional): resolves URIs passed to the XPath `document()` function ([XSLT 1.0 §12.1](https://www.w3.org/TR/1999/REC-xslt-19991116#document)). Receives the URI and must return a parsed `XNode` document, or `null`/`undefined` if it can't be loaded (in which case `document()` returns an empty node-set). Not set by default — without it, `document()` only resolves the empty-string URI (`document('')`, the stylesheet itself); any other URI returns an empty node-set.
+- `documentLoader` (`(uri: string) => XNode | null`, optional): resolves URIs passed to the XPath functions `document()` ([XSLT 1.0 §12.1](https://www.w3.org/TR/1999/REC-xslt-19991116#document)), `doc()` and `doc-available()`. It is called once for each URI in a transformation. Receives the URI and must return a parsed `XNode` document, or `null`/`undefined` if it can't be loaded (in which case `document()` returns an empty node-set). Not set by default — without it, `document()` only resolves the empty-string URI (`document('')`, the stylesheet itself); any other URI returns an empty node-set. `doc()` fails with the error `FODC0002` instead of returning an empty node-set.
     - **Must be synchronous** — `document()` is evaluated synchronously during XPath evaluation, so it can't `await` a fetch. Pre-load and cache documents ahead of time if they come from an async source.
     - Inherited automatically by nested contexts (e.g. inside `xsl:for-each`, `xsl:apply-templates`), so it only needs to be set once on the `Xslt` constructor.
+- `collectionLoader` (`(uri?: string) => XNode[] | null`, optional): resolves the URI passed to the XPath `collection()` function, or `undefined` for the default collection. Must return the nodes of the collection, usually parsed documents, or `null`/`undefined` if there is no such collection, which is an error (`FODC0002`). Like `documentLoader`, it must be synchronous. Not set by default.
 
 **`documentLoader` examples:**
 
@@ -529,7 +530,34 @@ After version 6.2.0:
 - `<xsl:sort>` uses `lang` and `case-order`. Without both, text is still compared by character code, so uppercase letters come before lowercase ones. With `data-type="number"`, values that are not numbers come first.
 - `<xsl:number>` writes numbers in the script of the format token, such as `α`, `א`, `あ`, `一` or `١`. Before, these were taken as text or as `1`. Alphabetic sequences are the default, and `letter-value="traditional"` selects the traditional numerals of Greek, Cyrillic, Hebrew, Arabic, Armenian and Georgian. `format="a"` writes zero as `0`, not as nothing, and `grouping-separator` only applies to digits.
 - The attributes of `<xsl:sort>` and `<xsl:number>` that the standard defines as attribute value templates, such as `order` and `format`, are evaluated as such: write `{{` for a literal brace.
-- `<xsl:fallback>` in an unknown `xsl:*` instruction also runs in stylesheets with version 2.0 or 3.0.
+- `<xsl:fallback>` in an unknown `xsl:*` instruction also runs in stylesheets with version 2.0 or 3.0. All `<xsl:fallback>` children run, not only the first one, and in an instruction that is supported they do nothing. Before, that was an error.
+- In stylesheets with a version other than 1.0, 2.0 and 3.0, an unknown `xsl:*` instruction without `<xsl:fallback>` is an error. Before, it was ignored. Unknown top-level elements are still ignored.
+- The `xsl:version` attribute of a simplified stylesheet, whose root is a literal result element, is used. Before, these stylesheets were always processed as version 1.0.
+- Without `<xsl:output method="..."/>` and the `outputMethod` option, a result whose document element is `html`, in no namespace, is written with the `html` method, as the XSLT standard requires: `<br>`, not `<br/>`. Use `method="xml"` to keep the output as before.
+- The `html` output method writes empty elements such as `<p>` and `<script>` with an end tag, `<p></p>`. Before, it wrote `<p/>`, which browsers take as an element that is not closed. Elements in other namespaces, such as those of SVG, are still written as in XML.
+- With an `encoding` in `<xsl:output>`, the characters that the encoding doesn't have are written as references, for all encodings that [`TextDecoder`](https://developer.mozilla.org/en-US/docs/Web/API/TextDecoder) knows. Before, only US-ASCII and ISO-8859-1 were supported.
+- The entities and the default attribute values declared in the internal DTD subset of a document are used. A document whose entities expand to more than 10 million characters is rejected.
+- `unparsed-entity-uri()` resolves relative URIs against the location of the document. Give it to the parser, as in `xmlParser.xmlParse(text, 'https://example.com/a.xml')`. For documents loaded with `document()`, it is the URI given to `documentLoader`.
+- In a template with `mode="#all"`, `<xsl:apply-imports/>` keeps the current mode. Before, it only found templates that also have `mode="#all"`.
+- `<xsl:next-match>` is supported, so its `<xsl:fallback>` no longer runs.
+- In XSLT 2.0 and later, `<xsl:attribute>`, `<xsl:comment>`, `<xsl:processing-instruction>` and `<xsl:message>` use `select`, and `<xsl:attribute>` also uses `separator`. Before, they were ignored. Except in `<xsl:message>`, having both `select` and content is an error.
+- `<xsl:comment>` writes `--` as `- -`, and `<xsl:processing-instruction>` writes `?>` as `? >`, as the standard requires. Before, text from the source document could end the comment or the processing instruction.
+- `mode` of `<xsl:template>` may be a list of modes, and `<xsl:apply-templates>` accepts `#current` and `#default`. Modes with a prefix are compared by namespace.
+- Templates with `mode="#all"` also match when `<xsl:apply-templates>` has no mode, as the XSLT standard requires. Before, they only matched when it had one.
+- In XSLT 2.0 and later, sequences may have items that are not nodes, such as numbers and strings:
+  - `<xsl:for-each>`, `<xsl:for-each-group>`, `<xsl:iterate>`, `<xsl:perform-sort>` and `<xsl:apply-templates>` go through them. Before, each one became an empty `<element/>`, and a single one was an error.
+  - `<xsl:sequence>`, `<xsl:copy-of>` and `<xsl:copy>` separate adjacent ones with a space, even if different instructions write them: `<xsl:sequence select="1"/><xsl:sequence select="2"/>` writes `1 2`. Use `<xsl:value-of>` to write them together.
+  - Attribute and text value templates write all the items of a sequence, separated by a space, as `<xsl:value-of>` does. `{/a/b}` has the text of every `b`: write `{/a/b[1]}` for the first one only.
+  - Without `data-type`, `<xsl:sort>` compares keys as numbers if all of them are numbers, as those of `select="number(@price)"` are.
+  - In `<xsl:for-each-group>`, an item is in the group of each key that `group-by` gives, and in none if it gives no key. `current-grouping-key()` keeps the type of the key.
+  - `<xsl:function>` returns maps, arrays and dates as they are. Before, they were converted to strings.
+- `<xsl:sort>` in `<xsl:for-each-group>` sorts the groups. Before, it was ignored. Inside the instruction, `position()` and `last()` are the position of the group and the number of groups. Before, they were 1 and the number of items in the group.
+- In the `select` of `<xsl:sort>`, `position()` is the position of the node before sorting, and `last()` is the number of nodes. Before, both were always 1.
+- `<xsl:function>` elements with the same name and a different number of parameters are different functions. Calling a function with a number of arguments that no definition has is an error. Before, missing arguments were empty strings, and extra ones were ignored.
+- In XSLT 2.0 and later, not giving a value to an `<xsl:param>` with `required="yes"` is an error, and so is having `select` or content in it.
+- In XPath 2.0 and later, `for`, `some` and `every` don't change the context: `.`, `position()` and relative paths mean the same inside and outside them. Use the variable, as in `for $x in item return $x/@id`, which gave nothing before when the variable had a node.
+- `documentLoader` is called once for each URI in a transformation, so `document()` always gives the same nodes for the same URI.
+- The `errors` attribute of `<xsl:catch>` matches the codes of all errors, by namespace, as in `err:FODC0002`. Before, most codes were only matched without the prefix. It accepts lists separated by spaces, and `*:name`.
 
 #### Version 2
 

@@ -2,6 +2,8 @@ import { ExprContext } from "../expr-context";
 import { XNode } from "../../dom";
 import { XPathContext, XPathResult, createContext } from "../lib/src/context";
 import { XPathNode } from "../lib/src/node";
+import { XPathDynamicError } from "../lib/src/errors";
+import { ItemNode, atomicToString } from "../item-node";
 import { NodeSetValue } from "../values/node-set-value";
 import { StringValue } from "../values/string-value";
 import { NumberValue } from "../values/number-value";
@@ -18,6 +20,7 @@ import { xmlValue } from "../../dom";
 import { indexElementsById, XDocumentType } from "../../dom/document-type";
 import { DOM_DOCUMENT_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
 import { XsltDecimalFormatSettings } from "../../xslt/types";
+import { resolveUri } from "../../xslt/uri";
 
 /**
  * Handles conversion between ExprContext and XPathContext.
@@ -30,8 +33,10 @@ export class NodeConverter {
      */
     exprContextToXPathContext(exprContext: ExprContext): XPathContext {
         const currentNode = exprContext.nodeList[exprContext.position];
+        // A context item that isn't a node takes the place of the context node.
+        const isNode = !(currentNode instanceof ItemNode);
         // Use XNode directly - it's compatible enough with XPathNode
-        const xpathNode = this.adaptXNode(currentNode);
+        const xpathNode = isNode ? this.adaptXNode(currentNode) : undefined;
 
         // The node list is only read by the 'self-and-siblings' axis, which returns its nodes
         // as they are. Adapting all of them here would take quadratic time for long lists.
@@ -56,13 +61,14 @@ export class NodeConverter {
                 extensions.currentGroup = ctx.currentGroup;
             }
             // Pass through current grouping key for xsl:for-each-group / current-grouping-key() function
-            if (!extensions.currentGroupingKey && ctx.currentGroupingKey !== undefined) {
+            if (extensions.currentGroupingKey === undefined && ctx.currentGroupingKey !== undefined) {
                 extensions.currentGroupingKey = ctx.currentGroupingKey;
             }
             ctx = ctx.parent;
         }
 
-        return createContext(xpathNode, {
+        return createContext(xpathNode as XPathNode, {
+            ...(isNode ? {} : this.createItemOptions(exprContext)),
             position: exprContext.position + 1, // XPath is 1-based
             size: exprContext.nodeList.length,
             nodeList,
@@ -73,6 +79,29 @@ export class NodeConverter {
             currentDateTime: exprContext.currentDateTime,
             extensions: Object.keys(extensions).length > 0 ? extensions : undefined
         });
+    }
+
+    /**
+     * Creates the options of an XPath context whose context item is not a node. Absolute
+     * paths start from the nearest context node, as they do inside the `!` operator.
+     */
+    private createItemOptions(exprContext: ExprContext): Partial<XPathContext> {
+        let outer = exprContext.parent;
+        while (outer && (!outer.nodeList[outer.position] || outer.nodeList[outer.position] instanceof ItemNode)) {
+            outer = outer.parent;
+        }
+
+        return {
+            contextItem: (exprContext.nodeList[exprContext.position] as ItemNode).item,
+            outerNode: outer ? this.adaptXNode(outer.nodeList[outer.position]) : undefined
+        };
+    }
+
+    /**
+     * Gives the item that XPath expressions see for an entry of a node list.
+     */
+    private toXPathItem(node: XNode): any {
+        return node instanceof ItemNode ? node.item : this.adaptXNode(node);
     }
 
     /**
@@ -203,7 +232,7 @@ export class NodeConverter {
                     // Cast to any to access the type property which exists on concrete implementations
                     const nodeValue = value as any;
                     if (nodeValue.type === 'node-set') {
-                        variables[name] = (value as NodeSetValue).nodeSetValue().map(n => this.adaptXNode(n));
+                        variables[name] = (value as NodeSetValue).nodeSetValue().map(n => this.toXPathItem(n));
                     } else if (nodeValue.type === 'string') {
                         variables[name] = value.stringValue();
                     } else if (nodeValue.type === 'number') {
@@ -300,7 +329,7 @@ export class NodeConverter {
         // Signature: current(context)
         functions.current = (_context: XPathContext) => {
             const currentNode = exprContext.nodeList[exprContext.position];
-            return [this.adaptXNode(currentNode)];
+            return currentNode instanceof ItemNode ? currentNode.item : [this.adaptXNode(currentNode)];
         };
 
         // format-number() function - XSLT specific
@@ -392,7 +421,7 @@ export class NodeConverter {
         functions['element-available'] = (_context: XPathContext, elementName: any) => {
             const name = String(elementName);
 
-            // List of supported XSLT 1.0 elements
+            // Supported XSLT 1.0 elements, and some of the later ones
             const xsltElements = [
                 'xsl:apply-imports',
                 'xsl:apply-templates',
@@ -413,6 +442,7 @@ export class NodeConverter {
                 'xsl:key',
                 'xsl:message',
                 'xsl:namespace-alias',
+                'xsl:next-match',
                 'xsl:number',
                 'xsl:otherwise',
                 'xsl:output',
@@ -475,35 +505,43 @@ export class NodeConverter {
                 ? (uriOrNodeSet[0]?.textContent || String(uriOrNodeSet[0] || ''))
                 : String(uriOrNodeSet || '');
 
-            if (!uri) {
-                // The empty string always refers to the stylesheet document itself,
-                // regardless of whether a documentLoader is configured.
-                const selfDocument = exprContext.stylesheetRoot ?? exprContext.root;
-                return selfDocument ? [this.adaptXNode(selfDocument)] : [];
-            }
+            // Without the document, the result is an empty node-set
+            const document = this.loadDocument(uri, exprContext, 'document');
+            return document ? [document] : [];
+        };
 
-            // Loading external documents requires a documentLoader to be configured.
-            if (exprContext.documentLoader) {
-                try {
-                    const doc = exprContext.documentLoader(uri);
-                    if (doc) {
-                        return [this.adaptXNode(doc)];
-                    }
-                } catch (e) {
-                    // Document loading failed, return empty node-set
-                    const warn = exprContext.warningsCallback ?? console.warn;
-                    warn(`document() failed to load: ${uri}`, e);
-                }
+        // doc() and doc-available() functions (XPath 2.0). Unlike document(), doc() fails
+        // if there is no such document.
+        functions.doc = (_context: XPathContext, uri: any) => {
+            if (Array.isArray(uri) && uri.length === 0) {
+                return [];
             }
+            const location = this.toXPathString(uri);
+            const document = this.loadDocument(location, exprContext);
+            if (!document) {
+                throw new XPathDynamicError('FODC0002', `doc(): the document "${location}" is not available`);
+            }
+            return [document];
+        };
+        functions['doc-available'] = (_context: XPathContext, uri: any) => !(Array.isArray(uri) && uri.length === 0) &&
+            this.loadDocument(this.toXPathString(uri), exprContext) !== null;
 
-            // Return empty node-set if no document loader or loading failed
-            return [];
+        // collection() function (XPath 2.0)
+        functions.collection = (_context: XPathContext, uri?: any) => {
+            const location = this.toXPathString(uri ?? []) || undefined;
+            const loaded = exprContext.loadedCollections.get(location) ?? exprContext.collectionLoader?.(location);
+            if (!loaded) {
+                const name = location === undefined ? 'default collection' : `collection "${location}"`;
+                throw new XPathDynamicError('FODC0002', `collection(): the ${name} is not available`);
+            }
+            exprContext.loadedCollections.set(location, loaded);
+            return loaded.map((node) => this.adaptXNode(node));
         };
 
         // unparsed-entity-uri() function - XSLT specific (Section 12.4)
         // Signature: unparsed-entity-uri(context, entityName)
-        // Note: only entities declared in the internal DTD subset are known. The URI is given
-        // as it is written, since the location of the document is not known.
+        // Note: only entities declared in the internal DTD subset are known. A relative
+        // URI is given as it is written if the location of the document is not known.
         functions['unparsed-entity-uri'] = (context: XPathContext, entityName: any) => {
             const name = this.toXPathString(entityName);
 
@@ -513,8 +551,12 @@ export class NodeConverter {
             }
 
             // Return empty string if entity not found (per XSLT spec)
-            const root = this.rootOf(context.node) as { doctype?: XDocumentType | null } | null;
-            return root?.doctype?.unparsedEntities.get(name) ?? '';
+            const root = this.rootOf(context.node) as {
+                doctype?: XDocumentType | null;
+                documentUri?: string | null;
+            } | null;
+            const systemId = root?.doctype?.unparsedEntities.get(name);
+            return systemId ? resolveUri(systemId, root?.documentUri ?? undefined) : '';
         };
 
         // Add user-defined XSLT functions (xsl:function)
@@ -522,10 +564,18 @@ export class NodeConverter {
         let ctx: ExprContext | undefined = exprContext;
         while (ctx) {
             if (ctx.userDefinedFunctions) {
-                ctx.userDefinedFunctions.forEach((funcInfo, funcName) => {
+                const definitions = ctx.userDefinedFunctions;
+                definitions.forEach((_info, key) => {
+                    const funcName = key.slice(0, key.lastIndexOf('#'));
                     if (!functions[funcName]) {
-                        // Execute the function synchronously
-                        functions[funcName] = (_context: XPathContext, ...args: any[]) => funcInfo.executor(exprContext, funcInfo.functionDef, args);
+                        functions[funcName] = (_context: XPathContext, ...args: any[]) => {
+                            const funcInfo = definitions.get(`${funcName}#${args.length}`);
+                            if (!funcInfo) {
+                                throw new Error(`XPST0017: There is no function ${funcName} with ${args.length} parameter(s).`);
+                            }
+                            // Execute the function synchronously
+                            return funcInfo.executor(exprContext, funcInfo.functionDef, args);
+                        };
                     }
                 });
                 break;
@@ -534,6 +584,39 @@ export class NodeConverter {
         }
 
         return functions;
+    }
+
+    /**
+     * Loads a document with the `documentLoader`, only once for each URI.
+     * @param uri The URI. The empty string is the stylesheet itself.
+     * @param exprContext The expression context.
+     * @param reportedAs The function that warns about an error of the loader, if any.
+     * @returns The document, or null if it is not available.
+     */
+    private loadDocument(uri: string, exprContext: ExprContext, reportedAs?: string): XPathNode | null {
+        if (!uri) {
+            const stylesheet = exprContext.stylesheetRoot ?? exprContext.root;
+            return stylesheet ? this.adaptXNode(stylesheet) : null;
+        }
+
+        let document = exprContext.loadedDocuments.get(uri);
+        if (document === undefined) {
+            try {
+                document = exprContext.documentLoader?.(uri) ?? null;
+            } catch (e) {
+                document = null;
+                if (reportedAs) {
+                    const warn = exprContext.warningsCallback ?? console.warn;
+                    warn(`${reportedAs}() failed to load: ${uri}`, e);
+                }
+            }
+            if (document) {
+                const loaded = document as { documentUri?: string | null };
+                loaded.documentUri = loaded.documentUri || uri;
+            }
+            exprContext.loadedDocuments.set(uri, document);
+        }
+        return document ? this.adaptXNode(document) : null;
     }
 
     /** The root of the tree of a node: a document, or a result tree fragment. */
@@ -795,29 +878,41 @@ export class NodeConverter {
     }
 
     /**
+     * Creates the entry of a node list for an item that is not a node.
+     * @param item The item.
+     */
+    createItemNode(item: any): ItemNode {
+        const isAtomic = item === null || typeof item !== 'object' ||
+            item instanceof Date || isXPathTime(item) || isAtomicObject(item);
+        return new ItemNode(item, isAtomic ? atomicToString(item) : this.wrapResult(item).stringValue());
+    }
+
+    /**
      * Wrap XPath result in appropriate NodeValue type.
      */
-    wrapResult(result: XPathResult, exprContext: ExprContext): NodeValue {
+    wrapResult(result: XPathResult): NodeValue {
         if (result === null || result === undefined) {
             return new NodeSetValue([]);
         }
 
         if (Array.isArray(result)) {
-            // Node set - nodes are already XNodes (we use them directly)
-            // But we must distinguish between node-set and sequence of other items.
-            // If it's a sequence of nodes, we treat it as NodeSetValue.
-            const nodes = result.map(node => this.xPathNodeToXNode(node)).filter(n => n !== null) as XNode[];
-
-            // If we have nodes OR it's an empty sequence, default to NodeSetValue for backward compatibility
-            // In XPath 1.0, everything was a node-set (or primitive).
-            if (nodes.length > 0 || result.length === 0) {
-                return new NodeSetValue(nodes);
+            // An item and a sequence that has only that item are the same.
+            if (result.length === 1 && !this.isNode(result[0])) {
+                return this.wrapResult(result[0] as XPathResult);
             }
 
-            // If it's a sequence of non-nodes, we should ideally have a SequenceValue.
-            // For now, let's treat it as a StringValue joined by space (common XSLT 2.0 behavior for sequences in some contexts)
-            // or just take the first item's string value.
-            return new StringValue(result.map(item => String(item)).join(' '));
+            // Nodes are already XNodes (we use them directly).
+            const nodes: XNode[] = [];
+            for (const item of result as any[]) {
+                if (item === null || item === undefined) {
+                    continue;
+                }
+                const node = this.isNode(item) ? this.xPathNodeToXNode(item) : this.createItemNode(item);
+                if (node) {
+                    nodes.push(node);
+                }
+            }
+            return new NodeSetValue(nodes);
         }
 
         if (typeof result === 'string') {
@@ -849,6 +944,10 @@ export class NodeConverter {
 
         // Default to empty node set
         return new NodeSetValue([]);
+    }
+
+    private isNode(item: any): boolean {
+        return item instanceof XNode || (item !== null && typeof item === 'object' && typeof item.nodeType === 'number');
     }
 
     /**

@@ -333,3 +333,20 @@ describe('XPath 2.0 operators in XSLT 1.0', () => {
         expect(await evaluate('//except + //is', '1.0')).toBe('[11]');
     });
 });
+
+describe.each(['2.0', '3.0'])('XPath 2.0 variables, steps and names in XSLT %s', (version) => {
+    it.each([
+        // Nodes in variables
+        ['some $x in //i satisfies $x = 10', 'true'],
+        ['every $x in //i satisfies $x &lt; 5', 'false'],
+        ['for $x in //i return $x/@k', 'b a'],
+        ['for $x in //i return count($x)', '1 1 1'],
+        ['for $x in //i return string($x)', '2 10 1'],
+        ['for $x in //i return position()', '1 1 1'],
+        // Predicates after an abbreviated step
+        ['/r/i/.[. &gt; 1]', '2 10'],
+        ["/r/i[1]/..[self::r]/i[@k = 'a']", '10'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluate(expression, version)).toBe(`[${expected}]`);
+    });
+});

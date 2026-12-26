@@ -44,13 +44,20 @@ export type XsltOptions = {
      */
     stylesheetUri?: string,
     /**
-     * Loader used by the `document()` XPath function (XSLT 1.0 Section 12.1) to
-     * resolve external document URIs. Takes the URI referenced by `document()`
+     * Loader used by the XPath functions `document()` (XSLT 1.0 Section 12.1), `doc()` and
+     * `doc-available()` to resolve external document URIs. Takes the URI given to them
      * and returns the parsed document as an `XNode`, or `null`/`undefined` if it
-     * can't be loaded. Must be synchronous, since `document()` is evaluated
-     * synchronously during XPath evaluation.
+     * can't be loaded. Must be synchronous, since XPath expressions are evaluated
+     * synchronously. It is called once for each URI in a transformation.
      */
     documentLoader?: (uri: string) => XNode | null,
+    /**
+     * Loader used by the `collection()` XPath function. Takes the URI of the collection, or
+     * `undefined` for the default one, and returns its nodes, which are usually documents,
+     * or `null`/`undefined` if there is no such collection. Must be synchronous. It is
+     * called once for each URI in a transformation.
+     */
+    collectionLoader?: (uri?: string) => XNode[] | null,
     /**
      * When `true`, whitespace-only text nodes are left out of the serialized output
      * unless they come from `xsl:text`. This was the default behaviour before

@@ -11,69 +11,35 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### `xsl:output`
 
 - [ ] The XML declaration is only written with `omit-xml-declaration="no"` or `standalone`. The standard says to write it by default.
-- [ ] The default method is always `xml`. It should be `html` when the document element is `html`, in no namespace.
-- [ ] `encoding`: only US-ASCII and ISO-8859-1 are known to lack characters, which are written as references.
-
-### Other instructions
-
-- [ ] `xsl:fallback`:
-  - inside an instruction that is supported, it is an error. It should do nothing;
-  - only the first one of an instruction runs. All of them should;
-  - in forwards-compatible mode, an unknown instruction without it is ignored. It should be an error.
-- [ ] `xsl:version` is ignored in the main stylesheet when it is a simplified one, so it is always processed as version 1.0.
 
 ### XPath 1.0 and source documents
 
-- [ ] Only the internal DTD subset is read, for `id()` and `unparsed-entity-uri()`. Its default attribute values and the entities it declares, such as `&name;`, are not used.
-- [ ] `unparsed-entity-uri()` gives the URI as it is written, not resolved against the location of the document.
+- [ ] Only the internal DTD subset is read. External subsets, external entities and parameter entities are not used.
 
 ## XSLT 2.0
 
 ### Missing instructions and declarations
 
-- [ ] `xsl:next-match`
 - [ ] `xsl:character-map` and `xsl:output-character`
 - [ ] `xsl:import-schema`, and schema awareness in general
 
 ### Incomplete instructions
 
-- [ ] Sequences of atomic values:
-  - `xsl:for-each` runs once per value, but `.` is empty;
-  - `xsl:for-each-group` does not group them;
-  - `xsl:sequence` and `xsl:copy-of` write empty `<element/>` elements for a sequence of more than one value.
-- [ ] `xsl:for-each-group`: `xsl:sort` is ignored.
-- [ ] `xsl:function`: functions with the same name and a different number of parameters are not told apart.
-- [ ] `xsl:attribute`, `xsl:comment`, `xsl:processing-instruction` and `xsl:message`: `select` is ignored. So is `separator` on `xsl:attribute`.
 - [ ] `xsl:copy-of`: `copy-namespaces`.
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).
-- [ ] `xsl:param`: `required="yes"` is not enforced.
 - [ ] `xsl:variable`: `as` neither converts nor checks the value.
 - [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
 - [ ] `use-when` is ignored.
-
-### Modes
-
-- [ ] More than one mode in `mode` of `xsl:template`.
-- [ ] `#current` and `#default` in `xsl:apply-templates`.
-- [ ] `mode="#all"` in `xsl:template` does not match when `xsl:apply-templates` has no mode.
 
 ### XPath 2.0 operators
 
 - [ ] Node comparisons `<<` and `>>`.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
-- [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
-- [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
+- [ ] An element name that is an XPath keyword does not parse at the start of a path, as in `to/x` and `/map`. After another step, as in `a/to`, it does.
 - [ ] Name tests with any namespace, such as `*:name`.
 
 ### XPath 2.0 functions
-
-These are already written in the [XPath library](https://github.com/DesignLiquido/xpath), but cannot be called from a stylesheet because they are not registered. They are a good first contribution:
-
-- [ ] `codepoints-to-string()`, `string-to-codepoints()`, `compare()`, `normalize-unicode()`
-- [ ] `index-of()`, `deep-equal()`
-- [ ] `doc()`, `doc-available()`, `collection()`
-- [ ] `error()`
 
 These are missing:
 
@@ -105,18 +71,19 @@ These are incomplete:
 - [ ] `xsl:accumulator`: declarations are accepted, but the rules never run, and `accumulator-before()` and `accumulator-after()` don't exist.
 - [ ] `xsl:iterate`: `xsl:next-iteration` has to be a direct child, and cannot be inside `xsl:choose` or `xsl:if`.
 - [ ] `xsl:iterate`: `position()` and `last()` are always 1.
-- [ ] `xsl:try`: the `select` attribute, and the `$err:*` variables in `xsl:catch`.
+- [ ] `xsl:try`: the `select` attribute, text written directly inside it, and the `$err:*` variables in `xsl:catch`.
 - [ ] `xsl:evaluate`: `xsl:with-param`.
 - [ ] `xsl:on-empty` and `xsl:on-non-empty` only work inside `xsl:for-each`, `xsl:for-each-group` and `xsl:apply-templates`, not inside elements.
 - [ ] `xsl:mode`: `on-no-match` is ignored.
+- [ ] `default-mode` is ignored: `#default` is always the unnamed mode.
 - [ ] `xsl:copy`: `select`.
 - [ ] `xsl:for-each-group`: `composite`.
 - [ ] `xsl:output`: `html-version`. The HTML5 doctype is not written.
-- [ ] Patterns that match atomic values, such as `.[. instance of xs:integer]`.
 - [ ] Static parameters and shadow attributes (`_select`).
 
 ### Packages
 
+- [ ] Functions of a used package with the same name and a different number of parameters are not told apart.
 - [ ] `xsl:use-package` is only accepted inside `xsl:package`, not inside `xsl:stylesheet`.
 - [ ] `match` templates without a name are not found through a used package, and cannot be overridden.
 - [ ] Variables of a used package are not visible in templates.

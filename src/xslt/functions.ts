@@ -1,6 +1,7 @@
 import { XNode } from "../dom/xnode";
 import { DOM_ELEMENT_NODE } from '../constants';
 import { ExprContext, XPath, MatchResolver, Expression, LocationExpr, UnionExpr } from "../xpath";
+import { ItemNode } from "../xpath/item-node";
 
 import { NodeTestAny, NodeTestComment, NodeTestElementOrAttribute, NodeTestName, NodeTestNC, NodeTestPI, NodeTestText } from "../xpath/node-tests";
 import { TemplatePriorityInterface, TemplateSelectionResultInterface } from "./template-mechanics";
@@ -161,6 +162,11 @@ function calculateDefaultPriorityFromExpression(expr: Expression, xPath: XPath):
     return 0.5;
 }
 
+/** The default priority of a pattern for which `isItemPattern` is true (XSLT 3.0 section 6.5). */
+function calculateItemPatternPriority(pattern: string): number {
+    return pattern.trim() === '.' ? -1 : 1;
+}
+
 /**
  * Calculate the default priority for an XSLT pattern string.
  *
@@ -173,6 +179,10 @@ export function calculateDefaultPriority(
     xPath: XPath,
     warningsCallback?: (...args: any[]) => void
 ): number {
+    if (isItemPattern(pattern)) {
+        return calculateItemPatternPriority(pattern);
+    }
+
     try {
         // Parse without axis override to preserve original axis for priority calculation
         const expr = xPath.xPathParseWithFallback(pattern);
@@ -186,19 +196,59 @@ export function calculateDefaultPriority(
 }
 
 /**
- * Check if a template matches the given mode.
- * A template matches if:
- * - mode is null/undefined and template has no mode attribute
- * - mode is '#all' (matches any template)
- * - template mode equals the given mode
- * - template mode is '#all'
+ * Expands the name of a mode, so that modes are compared by namespace, not by prefix.
+ *
+ * @param name The name, as it is written
+ * @param element The element that has the name, whose namespaces are used
+ * @returns The local name, or `{namespace}local-name` if the name has a prefix
  */
-function matchesMode(template: XNode, mode: string | null): boolean {
-    const templateMode = template.getAttributeValue('mode');
+function expandModeName(name: string, element: XNode): string {
+    const [prefix, localName] = name.split(':');
+    if (localName === undefined) {
+        return name;
+    }
+    const namespaceUri = element.getNamespaceNodes().find((n) => n.nodeName === prefix)?.nodeValue;
+    return namespaceUri ? `{${namespaceUri}}${localName}` : name;
+}
 
-    // If no mode specified in apply-templates, match templates without mode
-    if (!mode) {
-        return !templateMode || templateMode === '#default';
+/**
+ * Finds the mode in which an instruction applies templates.
+ *
+ * @param instruction The `xsl:apply-templates` element
+ * @param currentMode The current mode, for `#current` (null for the default mode)
+ * @returns The expanded name of the mode, or null for the default mode
+ */
+export function resolveMode(instruction: XNode, currentMode: string | null): string | null {
+    const mode = (instruction.getAttributeValue('mode') ?? '').trim();
+    switch (mode) {
+        case '':
+        case '#default':
+        case '#unnamed':
+            return null;
+        case '#current':
+            return currentMode;
+        default:
+            return expandModeName(mode, instruction);
+    }
+}
+
+/**
+ * Check if a template matches the given mode.
+ *
+ * The `mode` attribute of a template is a list of modes, which may have `#default`,
+ * or only `#all`, for all modes (XSLT 2.0 section 6.5).
+ *
+ * @param template The template
+ * @param mode The mode, as returned by `resolveMode` (null for the default mode)
+ */
+export function matchesMode(template: XNode, mode: string | null): boolean {
+    const names = (template.getAttributeValue('mode') ?? '').split(/\s+/).filter((name: string) => name !== '');
+
+    if (names.includes('#all')) {
+        if (names.length > 1) {
+            throw new Error(`XTSE0550: mode="${names.join(' ')}" is not valid: "#all" can't be used with other modes.`);
+        }
+        return true;
     }
 
     // Mode '#all' in apply-templates matches any template
@@ -206,13 +256,10 @@ function matchesMode(template: XNode, mode: string | null): boolean {
         return true;
     }
 
-    // Template with mode '#all' matches any mode
-    if (templateMode === '#all') {
-        return true;
+    if (!mode) {
+        return names.length === 0 || names.includes('#default') || names.includes('#unnamed');
     }
-
-    // Direct mode match
-    return templateMode === mode;
+    return names.some((name: string) => expandModeName(name, template) === mode);
 }
 
 /**
@@ -240,6 +287,10 @@ function isTemplate(node: XNode): boolean {
  * @returns The default priority for this single pattern
  */
 function calculateSinglePatternPriority(pattern: string, xPath: XPath): number {
+    if (isItemPattern(pattern)) {
+        return calculateItemPatternPriority(pattern);
+    }
+
     try {
         const expr = xPath.xPathParseWithFallback(pattern);
         // Use the same logic as calculateDefaultPriorityFromExpression but
@@ -376,6 +427,22 @@ function splitUnionPattern(pattern: string): string[] {
     return alternatives;
 }
 
+/** Whether a pattern is `.`, with predicates or not (XSLT 3.0). It matches any item. */
+export function isItemPattern(pattern: string): boolean {
+    return /^\.\s*(\[|$)/.test(pattern.trim());
+}
+
+/**
+ * Checks if an item matches a pattern for which `isItemPattern` is true.
+ * @param item The node, or the `ItemNode` of any other item.
+ * @param pattern The pattern.
+ * @param context The expression context.
+ * @param xPath The XPath instance.
+ */
+export function matchesItemPattern(item: XNode, pattern: string, context: ExprContext, xPath: XPath): boolean {
+    return xPath.xPathEvalSequence(pattern, context.clone([item], 0)).length > 0;
+}
+
 /**
  * Check if a node matches a single (non-union) pattern.
  *
@@ -393,6 +460,15 @@ function nodeMatchesSinglePattern(
     matchResolver: MatchResolver,
     xPath: XPath
 ): boolean {
+    if (isItemPattern(pattern) && context.xsltVersion === '3.0') {
+        return matchesItemPattern(node, pattern, context, xPath);
+    }
+
+    // The other patterns only match nodes.
+    if (node instanceof ItemNode) {
+        return false;
+    }
+
     // Special case for root pattern "/"
     if (pattern === '/') {
         return node.nodeName === '#document';
@@ -506,6 +582,74 @@ export function nodeMatchesPattern(
 }
 
 /**
+ * Orders template rules from the one that is chosen first to the one chosen last:
+ * by import precedence, by priority, and then the last one in the stylesheet.
+ */
+function compareTemplateRules(a: TemplatePriorityInterface, b: TemplatePriorityInterface): number {
+    return b.importPrecedence - a.importPrecedence ||
+        b.effectivePriority - a.effectivePriority ||
+        b.documentOrder - a.documentOrder;
+}
+
+/**
+ * Finds the template rules that match the current node of a context.
+ *
+ * @returns The rules, from the one that is chosen first to the one chosen last
+ */
+function findMatchingRules(
+    templates: TemplatePriorityInterface[],
+    context: ExprContext,
+    matchResolver: MatchResolver,
+    xPath: XPath,
+    warn: (...args: any[]) => void
+): TemplatePriorityInterface[] {
+    const currentNode = context.nodeList[context.position];
+    return templates
+        .filter((t) => {
+            try {
+                return nodeMatchesPattern(currentNode, t.matchPattern, context, matchResolver, xPath);
+            } catch (e) {
+                // If pattern matching fails, skip this template
+                warn(`Failed to match pattern "${t.matchPattern}":`, e);
+                return false;
+            }
+        })
+        .sort(compareTemplateRules);
+}
+
+/**
+ * Finds the template rules that `xsl:next-match` has to choose from: the ones that come
+ * after the current rule, among all that match the node (XSLT 2.0 section 6.7).
+ *
+ * The alternatives of a pattern are separate rules, so the same template may run again for
+ * another alternative. If it has a `priority` attribute, it is only one rule.
+ *
+ * @param templates The template rules, in the current mode
+ * @param currentRule The current template rule
+ * @param context The expression context for matching
+ * @param matchResolver The match resolver for testing patterns
+ * @param xPath The XPath instance for parsing
+ * @returns The rules, all of them matching the node
+ */
+export function findNextRules(
+    templates: TemplatePriorityInterface[],
+    currentRule: TemplatePriorityInterface,
+    context: ExprContext,
+    matchResolver: MatchResolver,
+    xPath: XPath,
+    warningsCallback?: (...args: any[]) => void
+): TemplatePriorityInterface[] {
+    const matching = findMatchingRules(templates, context, matchResolver, xPath, warningsCallback ?? console.warn);
+    const index = matching.findIndex(
+        (t) => t.template === currentRule.template && t.documentOrder === currentRule.documentOrder
+    );
+    const next = index >= 0
+        ? matching.slice(index + 1)
+        : matching.filter((t) => compareTemplateRules(currentRule, t) < 0);
+    return next.filter((t) => t.template !== currentRule.template || t.explicitPriority === null);
+}
+
+/**
  * Select the best matching template from a list of templates.
  *
  * Selection rules (XSLT 3.0 spec section 6.4):
@@ -527,20 +671,7 @@ export function selectBestTemplate(
     warningsCallback?: (...args: any[]) => void
 ): TemplateSelectionResultInterface {
     const warn = warningsCallback ?? console.warn;
-    // 1. Filter to templates that match the current node
-    const matching: TemplatePriorityInterface[] = [];
-    const currentNode = context.nodeList[context.position];
-
-    for (const t of templates) {
-        try {
-            if (nodeMatchesPattern(currentNode, t.matchPattern, context, matchResolver, xPath)) {
-                matching.push(t);
-            }
-        } catch (e) {
-            // If pattern matching fails, skip this template
-            warn(`Failed to match pattern "${t.matchPattern}":`, e);
-        }
-    }
+    const matching = findMatchingRules(templates, context, matchResolver, xPath, warn);
 
     if (matching.length === 0) {
         return {
@@ -550,21 +681,7 @@ export function selectBestTemplate(
         };
     }
 
-    // 2. Sort by: importPrecedence DESC, effectivePriority DESC, documentOrder DESC
-    matching.sort((a, b) => {
-        // Higher import precedence wins
-        if (a.importPrecedence !== b.importPrecedence) {
-            return b.importPrecedence - a.importPrecedence;
-        }
-        // Higher priority wins
-        if (a.effectivePriority !== b.effectivePriority) {
-            return b.effectivePriority - a.effectivePriority;
-        }
-        // Later document order wins (last template wins)
-        return b.documentOrder - a.documentOrder;
-    });
-
-    // 3. Detect conflicts - templates with same import precedence and priority
+    // Detect conflicts - templates with same import precedence and priority
     const winner = matching[0];
     const conflicts = matching.filter(t => t.importPrecedence === winner.importPrecedence &&
         t.effectivePriority === winner.effectivePriority
@@ -572,6 +689,7 @@ export function selectBestTemplate(
 
     return {
         selectedTemplate: winner.template,
+        selectedRule: winner,
         hasConflict: conflicts.length > 1,
         conflictingTemplates: conflicts.length > 1 ? conflicts : [],
         originalComponent: winner.originalComponent

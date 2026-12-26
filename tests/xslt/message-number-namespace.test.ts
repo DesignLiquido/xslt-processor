@@ -94,6 +94,20 @@ describe('xsl:message', () => {
         const outXmlString = await xsltClass.xsltProcess(xml, xslt);
         assert.equal(outXmlString, `<result>completed</result>`);
     });
+
+    it('takes the message from select, followed by the content (XSLT 2.0)', async () => {
+        const xmlParser = new XmlParser();
+        const run = (version: string) =>
+            new Xslt().xsltProcess(
+                xmlParser.xmlParse('<r/>'),
+                xmlParser.xmlParse(`<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                    <xsl:template match="/"><xsl:message terminate="yes" select="(1, 2)">x</xsl:message></xsl:template>
+                </xsl:stylesheet>`)
+            );
+
+        await assert.rejects(run('2.0'), /xsl:message terminated: 1 2x$/);
+        await assert.rejects(run('1.0'), /xsl:message terminated: x$/);
+    });
 });
 
 describe('xsl:number', () => {

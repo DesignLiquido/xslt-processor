@@ -209,7 +209,7 @@ describe('xsl:apply-template', () => {
         const xsltDoc = xmlParser.xmlParse(xslt);
         const html = await xsltClass.xsltProcess(xmlDoc, xsltDoc);
         // $ROOT/entity from document node finds nothing — empty body is correct XPath behavior
-        assert.equal(html, '<html><body/></html>');
+        assert.equal(html, '<html><body></body></html>');
     });
     describe('with xsl:sort', () => {
         const run = async (body: string, xmlText = '<r><i n="2">b</i><i n="3">a</i><i n="1">c</i></r>') => {

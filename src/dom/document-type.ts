@@ -1,4 +1,5 @@
 import { DOM_ATTRIBUTE_NODE, DOM_ELEMENT_NODE } from '../constants';
+import { htmlEntityDecode } from './html-entity-decoder';
 import { XNode } from './xnode';
 
 /**
@@ -18,6 +19,10 @@ export interface XDocumentType {
     idAttributes: Map<string, string>;
     /** The system identifier of each unparsed entity, by entity name. */
     unparsedEntities: Map<string, string>;
+    /** The replacement text of each internal entity, by entity name. */
+    entities: Map<string, string>;
+    /** The default attribute values of each element, by element name and attribute name. */
+    attributeDefaults: Map<string, Map<string, string>>;
 }
 
 const LITERAL = `"[^"]*"|'[^']*'`;
@@ -29,10 +34,25 @@ const EXTERNAL_ID = new RegExp(`^(?:SYSTEM|PUBLIC\\s*(${LITERAL}))\\s*(${LITERAL
 const UNPARSED_ENTITY = new RegExp(
     `^([^\\s%]+)\\s+(?:SYSTEM|PUBLIC\\s+(?:${LITERAL}))\\s+(${LITERAL})\\s+NDATA\\s+\\S+\\s*$`
 );
+const INTERNAL_ENTITY = new RegExp(`^([^\\s%]+)\\s+(${LITERAL})\\s*$`);
 const ATTRIBUTE_DEFINITION = new RegExp(
-    `([^\\s"'()]+)\\s+((?:NOTATION\\s*)?\\([^)]*\\)|[A-Z]+)\\s*(?:#REQUIRED|#IMPLIED|(?:#FIXED\\s+)?(?:${LITERAL}))`,
+    `([^\\s"'()]+)\\s+((?:NOTATION\\s*)?\\([^)]*\\)|[A-Z]+)\\s*(?:#REQUIRED|#IMPLIED|(?:#FIXED\\s+)?(${LITERAL}))`,
     'g'
 );
+
+/** These always have the same meaning, even if they are declared (XML 1.0 section 4.6). */
+const PREDEFINED_ENTITIES = ['amp', 'apos', 'gt', 'lt', 'quot'];
+
+/** The parts of a document where references are not recognized, tags, and references. */
+const MARKUP_OR_REFERENCE =
+    /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?]]>|<\?[\s\S]*?\?>|<(?:"[^"]*"|'[^']*'|[^"'<>])*>|&([^\s&;#<>"']+);/g;
+const REFERENCE = /&([^\s&;#<>"']+);/g;
+
+/**
+ * The size a document may reach by expanding its entities. A small document can declare
+ * entities that use each other to become too large for the memory ("billion laughs").
+ */
+const MAXIMUM_EXPANDED_LENGTH = 10000000;
 
 function unquote(literal: string | undefined): string {
     return literal ? literal.slice(1, -1) : '';
@@ -88,25 +108,121 @@ export function createDocumentType(
 ): XDocumentType {
     const idAttributes = new Map<string, string>();
     const unparsedEntities = new Map<string, string>();
+    const entities = new Map<string, string>();
+    const attributeDeclarations = new Map<string, Map<string, { type: string; value?: string }>>();
 
     for (const [, keyword, content] of matchAll(DECLARATION, internalSubset)) {
         if (keyword === 'ATTLIST') {
             const elementName = /^\S+/.exec(content)?.[0] ?? '';
-            for (const [, attributeName, type] of matchAll(ATTRIBUTE_DEFINITION, content.slice(elementName.length))) {
+            if (!attributeDeclarations.has(elementName)) {
+                attributeDeclarations.set(elementName, new Map());
+            }
+            const declarations = attributeDeclarations.get(elementName)!;
+            for (const [, attributeName, type, value] of matchAll(ATTRIBUTE_DEFINITION, content.slice(elementName.length))) {
                 // When something is declared twice, the first declaration is binding.
                 if (type === 'ID' && !idAttributes.has(elementName)) {
                     idAttributes.set(elementName, attributeName);
                 }
+                if (!declarations.has(attributeName)) {
+                    declarations.set(attributeName, { type, value });
+                }
             }
         } else if (keyword === 'ENTITY') {
-            const entity = UNPARSED_ENTITY.exec(content);
-            if (entity && !unparsedEntities.has(entity[1])) {
-                unparsedEntities.set(entity[1], unquote(entity[2]));
+            const unparsedEntity = UNPARSED_ENTITY.exec(content);
+            const entity = unparsedEntity ?? INTERNAL_ENTITY.exec(content);
+            if (entity && !unparsedEntities.has(entity[1]) && !entities.has(entity[1])) {
+                if (unparsedEntity) {
+                    unparsedEntities.set(entity[1], unquote(entity[2]));
+                } else if (!PREDEFINED_ENTITIES.includes(entity[1])) {
+                    // Character references are replaced in the declaration, and entity
+                    // references only where the entity is used (XML 1.0 section 4.5).
+                    entities.set(entity[1], unquote(entity[2]).replace(/&#\w+;/g, htmlEntityDecode));
+                }
             }
         }
     }
 
-    return { name, publicId, systemId, internalSubset, idAttributes, unparsedEntities };
+    const attributeDefaults = new Map<string, Map<string, string>>();
+    attributeDeclarations.forEach((declarations, elementName) => {
+        const defaults = new Map<string, string>();
+        declarations.forEach(({ type, value }, attributeName) => {
+            if (value !== undefined) {
+                const text = htmlEntityDecode(expandReferences(unquote(value), entities, true));
+                defaults.set(attributeName, type === 'CDATA' ? text : text.trim().replace(/\s+/g, ' '));
+            }
+        });
+        if (defaults.size > 0) {
+            attributeDefaults.set(elementName, defaults);
+        }
+    });
+
+    return { name, publicId, systemId, internalSubset, idAttributes, unparsedEntities, entities, attributeDefaults };
+}
+
+/**
+ * Replaces the references to the entities that a document type declares. The replacement
+ * text may have elements, so this is done before parsing. References to other entities,
+ * and character references, are kept.
+ * @param text The document, after its document type declaration.
+ * @param entities The replacement text of the entities.
+ * @returns The text to parse.
+ */
+export function expandEntities(text: string, entities: Map<string, string>): string {
+    return entities.size > 0 ? expandReferences(text, entities, false) : text;
+}
+
+function expandReferences(source: string, entities: Map<string, string>, isAttribute: boolean): string {
+    const expanded = { content: new Map<string, string>(), attribute: new Map<string, string>() };
+    const open: string[] = [];
+
+    const expandEntity = (reference: string, name: string, inAttribute: boolean): string => {
+        const replacement = entities.get(name);
+        if (replacement === undefined) {
+            return reference;
+        }
+
+        const cache = inAttribute ? expanded.attribute : expanded.content;
+        if (!cache.has(name)) {
+            if (open.includes(name)) {
+                throw new Error(`The entity "${name}" contains a reference to itself.`);
+            }
+            open.push(name);
+            // In an attribute value, the quotes of the replacement text don't end the value.
+            const text = inAttribute
+                ? replacement.replace(/"/g, '&quot;').replace(/'/g, '&apos;').replace(/</g, '&lt;')
+                : replacement;
+            cache.set(name, expand(text, inAttribute));
+            open.pop();
+        }
+        return cache.get(name)!;
+    };
+
+    const expand = (text: string, inAttribute: boolean): string => {
+        let length = text.length;
+        const add = (reference: string, name: string, attribute: boolean): string => {
+            const result = expandEntity(reference, name, attribute);
+            length += result.length;
+            if (length > MAXIMUM_EXPANDED_LENGTH && result !== reference) {
+                throw new Error(
+                    `The entities of the document expand to more than ${MAXIMUM_EXPANDED_LENGTH} characters.`
+                );
+            }
+            return result;
+        };
+        const addToAttribute = (reference: string, name: string) => add(reference, name, true);
+
+        if (inAttribute) {
+            return text.replace(REFERENCE, addToAttribute);
+        }
+        return text.replace(MARKUP_OR_REFERENCE, (match: string, name?: string) => {
+            if (name !== undefined) {
+                return add(match, name, false);
+            }
+            return /^<[!?]/.test(match) ? match : match.replace(REFERENCE, addToAttribute);
+        });
+    };
+
+    return expand(source, isAttribute);
 }
 
 /**

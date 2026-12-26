@@ -283,3 +283,57 @@ describe('xsl:for-each', () => {
         assert.equal(outXmlString.replace(/\s+/g, ''), expectedOutString.replace(/\s+/g, ''));
     });
 });
+
+describe('xsl:for-each with atomic values', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('makes each value the context item, with its type', async () => {
+        assert.equal(
+            await transform('<xsl:for-each select="(1, 2, 3)"><v p="{position()}/{last()}"><xsl:value-of select=". * 2, . instance of xs:integer"/></v></xsl:for-each>'),
+            '<o><v p="1/3">2 true</v><v p="2/3">4 true</v><v p="3/3">6 true</v></o>'
+        );
+        assert.equal(
+            await transform(`<xsl:for-each select="tokenize('a,b', ',')"><v><xsl:value-of select="concat(., current())"/></v></xsl:for-each>`),
+            '<o><v>aa</v><v>bb</v></o>'
+        );
+    });
+
+    it('runs for a single value, and for zero, an empty string and false', async () => {
+        assert.equal(
+            await transform('<xsl:for-each select="5"><v><xsl:value-of select="."/></v></xsl:for-each>'),
+            '<o><v>5</v></o>'
+        );
+        assert.equal(
+            await transform(`<xsl:for-each select="(0, '', false())"><v><xsl:value-of select="."/></v></xsl:for-each>`),
+            '<o><v>0</v><v></v><v>false</v></o>'
+        );
+    });
+
+    it('mixes values and nodes, and evaluates absolute paths', async () => {
+        assert.equal(
+            await transform(`<xsl:for-each select="(1, /r/i[2], 'x')"><v><xsl:value-of select="."/></v></xsl:for-each>`),
+            '<o><v>1</v><v>2</v><v>x</v></o>'
+        );
+        assert.equal(
+            await transform('<xsl:for-each select="(3, 1)"><v><xsl:value-of select="/r/i[position() = current()]"/></v></xsl:for-each>'),
+            '<o><v>3</v><v>1</v></o>'
+        );
+    });
+
+    it('goes through maps', async () => {
+        assert.equal(
+            await transform(`<xsl:for-each select="(map{'a': 1}, map{'a': 2})"><v><xsl:value-of select="?a"/></v></xsl:for-each>`, '3.0'),
+            '<o><v>1</v><v>2</v></o>'
+        );
+    });
+});

@@ -16,6 +16,8 @@ export class XDocument extends XNode {
     documentElement: any;
     /** The document type declaration, which is not a node of the tree. */
     doctype: XDocumentType | null = null;
+    /** The location of the document, if known. */
+    documentUri: string | null = null;
 
     constructor() {
         // NOTE(mesch): According to the DOM Spec, ownerDocument of a
