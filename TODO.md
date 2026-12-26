@@ -25,10 +25,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### Incomplete instructions
 
-- [ ] Sequences of atomic values:
-  - `xsl:for-each` runs once per value, but `.` is empty;
-  - `xsl:for-each-group` does not group them;
-  - `xsl:sequence` and `xsl:copy-of` write empty `<element/>` elements for a sequence of more than one value.
 - [ ] `xsl:for-each-group`: `xsl:sort` is ignored.
 - [ ] `xsl:function`: functions with the same name and a different number of parameters are not told apart.
 - [ ] `xsl:copy-of`: `copy-namespaces`.
@@ -44,6 +40,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 - [ ] Node comparisons `<<` and `>>`.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
 - [ ] A predicate right after `.`, such as `.[. > 1]`, does not parse.
+- [ ] A name with a prefix whose local part is an XPath keyword, such as `f:to()`, does not parse.
 - [ ] `some` and `every` give a wrong result when they go through nodes and compare them with `=`, `<`, etc. Value comparisons (`eq`, `lt`, etc.) work.
 - [ ] Name tests with any namespace, such as `*:name`.
 
@@ -94,7 +91,6 @@ These are incomplete:
 - [ ] `xsl:copy`: `select`.
 - [ ] `xsl:for-each-group`: `composite`.
 - [ ] `xsl:output`: `html-version`. The HTML5 doctype is not written.
-- [ ] Patterns that match atomic values, such as `.[. instance of xs:integer]`.
 - [ ] Static parameters and shadow attributes (`_select`).
 
 ### Packages

@@ -2,6 +2,7 @@ import { ExprContext } from "../expr-context";
 import { XNode } from "../../dom";
 import { XPathContext, XPathResult, createContext } from "../lib/src/context";
 import { XPathNode } from "../lib/src/node";
+import { ItemNode, atomicToString } from "../item-node";
 import { NodeSetValue } from "../values/node-set-value";
 import { StringValue } from "../values/string-value";
 import { NumberValue } from "../values/number-value";
@@ -31,8 +32,10 @@ export class NodeConverter {
      */
     exprContextToXPathContext(exprContext: ExprContext): XPathContext {
         const currentNode = exprContext.nodeList[exprContext.position];
+        // A context item that isn't a node takes the place of the context node.
+        const isNode = !(currentNode instanceof ItemNode);
         // Use XNode directly - it's compatible enough with XPathNode
-        const xpathNode = this.adaptXNode(currentNode);
+        const xpathNode = isNode ? this.adaptXNode(currentNode) : undefined;
 
         // The node list is only read by the 'self-and-siblings' axis, which returns its nodes
         // as they are. Adapting all of them here would take quadratic time for long lists.
@@ -57,13 +60,14 @@ export class NodeConverter {
                 extensions.currentGroup = ctx.currentGroup;
             }
             // Pass through current grouping key for xsl:for-each-group / current-grouping-key() function
-            if (!extensions.currentGroupingKey && ctx.currentGroupingKey !== undefined) {
+            if (extensions.currentGroupingKey === undefined && ctx.currentGroupingKey !== undefined) {
                 extensions.currentGroupingKey = ctx.currentGroupingKey;
             }
             ctx = ctx.parent;
         }
 
-        return createContext(xpathNode, {
+        return createContext(xpathNode as XPathNode, {
+            ...(isNode ? {} : this.createItemOptions(exprContext)),
             position: exprContext.position + 1, // XPath is 1-based
             size: exprContext.nodeList.length,
             nodeList,
@@ -74,6 +78,29 @@ export class NodeConverter {
             currentDateTime: exprContext.currentDateTime,
             extensions: Object.keys(extensions).length > 0 ? extensions : undefined
         });
+    }
+
+    /**
+     * Creates the options of an XPath context whose context item is not a node. Absolute
+     * paths start from the nearest context node, as they do inside the `!` operator.
+     */
+    private createItemOptions(exprContext: ExprContext): Partial<XPathContext> {
+        let outer = exprContext.parent;
+        while (outer && (!outer.nodeList[outer.position] || outer.nodeList[outer.position] instanceof ItemNode)) {
+            outer = outer.parent;
+        }
+
+        return {
+            contextItem: (exprContext.nodeList[exprContext.position] as ItemNode).item,
+            outerNode: outer ? this.adaptXNode(outer.nodeList[outer.position]) : undefined
+        };
+    }
+
+    /**
+     * Gives the item that XPath expressions see for an entry of a node list.
+     */
+    private toXPathItem(node: XNode): any {
+        return node instanceof ItemNode ? node.item : this.adaptXNode(node);
     }
 
     /**
@@ -204,7 +231,7 @@ export class NodeConverter {
                     // Cast to any to access the type property which exists on concrete implementations
                     const nodeValue = value as any;
                     if (nodeValue.type === 'node-set') {
-                        variables[name] = (value as NodeSetValue).nodeSetValue().map(n => this.adaptXNode(n));
+                        variables[name] = (value as NodeSetValue).nodeSetValue().map(n => this.toXPathItem(n));
                     } else if (nodeValue.type === 'string') {
                         variables[name] = value.stringValue();
                     } else if (nodeValue.type === 'number') {
@@ -301,7 +328,7 @@ export class NodeConverter {
         // Signature: current(context)
         functions.current = (_context: XPathContext) => {
             const currentNode = exprContext.nodeList[exprContext.position];
-            return [this.adaptXNode(currentNode)];
+            return currentNode instanceof ItemNode ? currentNode.item : [this.adaptXNode(currentNode)];
         };
 
         // format-number() function - XSLT specific
@@ -802,29 +829,41 @@ export class NodeConverter {
     }
 
     /**
+     * Creates the entry of a node list for an item that is not a node.
+     * @param item The item.
+     */
+    createItemNode(item: any): ItemNode {
+        const isAtomic = item === null || typeof item !== 'object' ||
+            item instanceof Date || isXPathTime(item) || isAtomicObject(item);
+        return new ItemNode(item, isAtomic ? atomicToString(item) : this.wrapResult(item).stringValue());
+    }
+
+    /**
      * Wrap XPath result in appropriate NodeValue type.
      */
-    wrapResult(result: XPathResult, exprContext: ExprContext): NodeValue {
+    wrapResult(result: XPathResult): NodeValue {
         if (result === null || result === undefined) {
             return new NodeSetValue([]);
         }
 
         if (Array.isArray(result)) {
-            // Node set - nodes are already XNodes (we use them directly)
-            // But we must distinguish between node-set and sequence of other items.
-            // If it's a sequence of nodes, we treat it as NodeSetValue.
-            const nodes = result.map(node => this.xPathNodeToXNode(node)).filter(n => n !== null) as XNode[];
-
-            // If we have nodes OR it's an empty sequence, default to NodeSetValue for backward compatibility
-            // In XPath 1.0, everything was a node-set (or primitive).
-            if (nodes.length > 0 || result.length === 0) {
-                return new NodeSetValue(nodes);
+            // An item and a sequence that has only that item are the same.
+            if (result.length === 1 && !this.isNode(result[0])) {
+                return this.wrapResult(result[0] as XPathResult);
             }
 
-            // If it's a sequence of non-nodes, we should ideally have a SequenceValue.
-            // For now, let's treat it as a StringValue joined by space (common XSLT 2.0 behavior for sequences in some contexts)
-            // or just take the first item's string value.
-            return new StringValue(result.map(item => String(item)).join(' '));
+            // Nodes are already XNodes (we use them directly).
+            const nodes: XNode[] = [];
+            for (const item of result as any[]) {
+                if (item === null || item === undefined) {
+                    continue;
+                }
+                const node = this.isNode(item) ? this.xPathNodeToXNode(item) : this.createItemNode(item);
+                if (node) {
+                    nodes.push(node);
+                }
+            }
+            return new NodeSetValue(nodes);
         }
 
         if (typeof result === 'string') {
@@ -856,6 +895,10 @@ export class NodeConverter {
 
         // Default to empty node set
         return new NodeSetValue([]);
+    }
+
+    private isNode(item: any): boolean {
+        return item instanceof XNode || (item !== null && typeof item === 'object' && typeof item.nodeType === 'number');
     }
 
     /**

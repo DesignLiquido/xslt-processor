@@ -1,3 +1,5 @@
+import assert from 'assert';
+
 import { Xslt } from '../../src/xslt';
 import { XmlParser } from '../../src/dom';
 
@@ -32,5 +34,30 @@ describe('Attribute value templates', () => {
         expect(await transform('x="a{r/@a"')).toBe('<o x="a{r/@a"/>');
         expect(await transform('x="a}b"')).toBe('<o x="a}b"/>');
         expect(await transform('x="{r/@a}}"')).toBe('<o x="1}"/>');
+    });
+});
+
+describe('attribute value templates with sequences', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('write all the items, separated by a space, since XSLT 2.0', async () => {
+        assert.equal(
+            await transform('<a b="{(1, 2)}" c="{/r/i}"/>'),
+            '<o><a b="1 2" c="1 2 3"/></o>'
+        );
+        assert.equal(
+            await transform('<a c="{/r/i}"/>', '1.0'),
+            '<o><a c="1"/></o>'
+        );
     });
 });

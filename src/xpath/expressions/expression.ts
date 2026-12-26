@@ -32,7 +32,7 @@ export class Expression {
                     // Evaluate just this step
                     const xpathCtx = this.nodeConverter.exprContextToXPathContext(ctx);
                     const result = step.evaluate(xpathCtx);
-                    return this.nodeConverter.wrapResult(result, ctx);
+                    return this.nodeConverter.wrapResult(result);
                 }
             }));
         }
@@ -44,7 +44,7 @@ export class Expression {
     evaluate(context: ExprContext): NodeValue {
         const xpathContext = this.nodeConverter.exprContextToXPathContext(context);
         const result = this.xpathExpression.evaluate(xpathContext);
-        return this.nodeConverter.wrapResult(result, context);
+        return this.nodeConverter.wrapResult(result);
     }
 
     /**

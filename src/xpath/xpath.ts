@@ -8,6 +8,8 @@ import { createXPathParser } from './lib/src/parser';
 import { XPathExpression, XPathLocationPath, XPathUnionExpression } from './lib/src/expressions';
 import { ExprContext } from './expr-context';
 import { NodeValue } from './values/node-value';
+import { NodeSetValue } from './values/node-set-value';
+import { NumberValue } from './values/number-value';
 import { XPathVersion } from './lib/src/xpath-version';
 import { NodeConverter } from './expressions/node-converter';
 import { Expression } from './expressions/expression';
@@ -19,7 +21,10 @@ import { UnionExpr } from './expressions/union-expr';
  */
 export interface SortKeyDefinition {
     expr: Expression;
-    /** `number`, or `text` for any other value. */
+    /**
+     * `number` or `text`. Any other value stands for the type of the keys: they are compared
+     * as numbers if all of them are numbers, and as text otherwise (XSLT 2.0).
+     */
     type: string;
     /** `descending`, or `ascending` for any other value. */
     order: string;
@@ -137,6 +142,29 @@ export class XPath {
     }
 
     /**
+     * Parse and evaluate an XPath expression, returning the items to process one by one.
+     * Since XPath 2.0, an item that isn't a node is an item too, and gives an `ItemNode`.
+     * @param select The XPath expression string.
+     * @param context The expression context.
+     */
+    xPathEvalItems(select: string, context: ExprContext): XNode[] {
+        const value = this.xPathEval(select, context);
+        const isXPath10 = !context.xsltVersion || context.xsltVersion === '1.0';
+        if (value instanceof NodeSetValue || isXPath10) {
+            return value.nodeSetValue();
+        }
+        return [this.nodeConverter.createItemNode((value as any).value)];
+    }
+
+    /**
+     * Converts a result of the XPath library, or a sequence of them, to a `NodeValue`.
+     * @param result The result.
+     */
+    toNodeValue(result: any): NodeValue {
+        return this.nodeConverter.wrapResult(result);
+    }
+
+    /**
      * Sort nodes in context according to sort specifications.
      * @param context The expression context with nodes to sort.
      * @param sort Array of sort specifications.
@@ -146,7 +174,6 @@ export class XPath {
             return;
         }
 
-        const comparators = sort.map((definition) => this.createSortComparator(definition));
         const sortList: { node: XNode; index: number; keys: any[] }[] = [];
 
         for (let i = 0; i < context.contextSize(); ++i) {
@@ -154,10 +181,22 @@ export class XPath {
             const clonedContext = context.clone([node], 0);
             const keys = sort.map((definition) => {
                 const value = definition.expr.evaluate(clonedContext);
-                return definition.type === 'number' ? value.numberValue() : value.stringValue();
+                const isNumber = definition.type === 'number' ||
+                    (definition.type !== 'text' && value instanceof NumberValue);
+                return isNumber ? value.numberValue() : value.stringValue();
             });
             sortList.push({ node, index: i, keys });
         }
+
+        const comparators = sort.map((definition, i) => {
+            const isNumeric = sortList.every(({ keys }) => typeof keys[i] === 'number');
+            if (!isNumeric) {
+                sortList.forEach((entry) => {
+                    entry.keys[i] = String(entry.keys[i]);
+                });
+            }
+            return this.createSortComparator(definition, isNumeric);
+        });
 
         sortList.sort((a, b) => {
             for (let i = 0; i < comparators.length; ++i) {
@@ -187,10 +226,10 @@ export class XPath {
      * Text is compared by the rules of a language only if `lang` or `case-order` asks for it.
      * Otherwise it is compared by code units, so that the order doesn't depend on the system.
      */
-    private createSortComparator(definition: SortKeyDefinition): (a: any, b: any) => number {
+    private createSortComparator(definition: SortKeyDefinition, isNumeric: boolean): (a: any, b: any) => number {
         const direction = definition.order === 'descending' ? -1 : 1;
 
-        if (definition.type === 'number') {
+        if (isNumeric) {
             return (a: number, b: number) => {
                 // NaN comes before all other numbers (XSLT 1.0 section 10).
                 if (isNaN(a) || isNaN(b)) {
