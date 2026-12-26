@@ -175,10 +175,16 @@ export class Xslt {
     fetchFunction: (uri: string) => Promise<string>;
 
     /**
-     * Loader used by the `document()` XPath function (XSLT 1.0 Section 12.1) to
+     * Loader used by the `document()`, `doc()` and `doc-available()` XPath functions to
      * resolve external document URIs. See {@link XsltOptions.documentLoader}.
      */
     documentLoader?: (uri: string) => XNode | null;
+
+    /**
+     * Loader used by the `collection()` XPath function.
+     * See {@link XsltOptions.collectionLoader}.
+     */
+    collectionLoader?: (uri?: string) => XNode[] | null;
 
     outputDocument: XDocument;
     outputMethod: 'xml' | 'html' | 'text' | 'name' | 'xhtml' | 'json' | 'adaptive';
@@ -369,6 +375,7 @@ export class Xslt {
             return response.text();
         });
         this.documentLoader = options.documentLoader;
+        this.collectionLoader = options.collectionLoader;
         this.streamingProcessor = new StreamingProcessor({
             xPath: this.xPath,
             version: ''
@@ -441,6 +448,7 @@ export class Xslt {
         expressionContext.warningsCallback = this.warningsCallback;
         expressionContext.stylesheetRoot = stylesheet;
         expressionContext.documentLoader = this.documentLoader;
+        expressionContext.collectionLoader = this.collectionLoader;
 
         if (this.options.parameters.length > 0) {
             for (const parameter of this.options.parameters) {
@@ -2201,47 +2209,16 @@ export class Xslt {
                 await this.xsltProcessContext(context, bodyNode, output);
             }
         } catch (error: any) {
-            // Extract error code from error object or use a generic error code
-            let errorCode = 'err:UNKNOWN';
-            if (error && typeof error === 'object') {
-                if (error.code) {
-                    errorCode = error.code;
-                } else if (error.message) {
-                    // Try to detect specific error types from error message
-                    if (error.message.includes('division by zero') || error.message.includes('div 0')) {
-                        errorCode = 'err:FOAR0001'; // Division by zero
-                    } else if (error.message.includes('undefined')) {
-                        errorCode = 'err:XPDY0002'; // Dynamic error
-                    }
-                }
-            }
+            const errorCode = this.getErrorCode(error);
 
             // Try to match against catch blocks
-            let caught = false;
             for (const catchElement of catchElements) {
                 const errorsAttr = xmlGetAttribute(catchElement, 'errors');
 
                 // If no errors attribute, catch all errors
-                if (!errorsAttr) {
-                    caught = true;
-                } else {
-                    // Check if error code matches the pattern
-                    const errorPatterns = errorsAttr.split('|').map(p => p.trim());
-                    for (const pattern of errorPatterns) {
-                        if (pattern === '*' || pattern === errorCode) {
-                            caught = true;
-                            break;
-                        }
-                        // Support namespace-prefixed patterns like "err:*"
-                        if (pattern.endsWith('*')) {
-                            const prefix = pattern.slice(0, -1);
-                            if (errorCode.startsWith(prefix)) {
-                                caught = true;
-                                break;
-                            }
-                        }
-                    }
-                }
+                const caught = !errorsAttr || errorsAttr.split(/[\s|]+/).filter(Boolean).some(
+                    (pattern) => this.matchesErrorCode(pattern, errorCode, catchElement)
+                );
 
                 if (caught) {
                     // Execute catch block body (but not the catch element itself)
@@ -2251,10 +2228,52 @@ export class Xslt {
             }
 
             // If no catch block matched, re-throw the error
-            if (!caught && catchElements.length > 0) {
+            if (catchElements.length > 0) {
                 throw error;
             }
         }
+    }
+
+    /** Finds the code of an error, and its namespace. */
+    private getErrorCode(error: any): { name: string; namespaceUri: string } {
+        const standardNamespace = 'http://www.w3.org/2005/xqt-errors';
+        const message = String(error?.message ?? '');
+
+        let name = 'UNKNOWN';
+        if (error?.code) {
+            name = String(error.code);
+        } else if (/^[A-Z]{4}\d{4}:/.test(message)) {
+            name = message.substring(0, 8);
+        } else if (message.includes('division by zero') || message.includes('div 0')) {
+            name = 'FOAR0001';
+        } else if (message.includes('undefined')) {
+            name = 'XPDY0002';
+        }
+
+        return { name, namespaceUri: error?.namespaceUri ?? standardNamespace };
+    }
+
+    /**
+     * Checks if the code of an error matches a name test of the `errors` attribute of `xsl:catch`,
+     * such as `err:FOER0000`, `err:*`, `*:FOER0000` or `*`. The prefix `err` may be undeclared.
+     */
+    private matchesErrorCode(
+        pattern: string,
+        code: { name: string; namespaceUri: string },
+        catchElement: XNode
+    ): boolean {
+        if (pattern === '*') {
+            return true;
+        }
+
+        const [prefix, name] = pattern.includes(':') ? pattern.split(':') : ['*', pattern];
+        if (name !== '*' && name !== code.name) {
+            return false;
+        }
+
+        const namespaceUri = this.resolveNamespaceUriForPrefix(catchElement, prefix) ??
+            (prefix === 'err' ? 'http://www.w3.org/2005/xqt-errors' : null);
+        return prefix === '*' || namespaceUri === code.namespaceUri;
     }
 
     /**
@@ -2630,6 +2649,7 @@ export class Xslt {
                     // Create a temporary context for processing
                     const tempContext = new ExprContext([packageRoot]);
                     tempContext.documentLoader = this.documentLoader;
+                    tempContext.collectionLoader = this.collectionLoader;
 
                     // We don't need output for package registration, just to process the package definition
                     await this.xsltPackage(tempContext, packageRoot);

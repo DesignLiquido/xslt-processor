@@ -41,13 +41,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 2.0 functions
 
-These are already written in the [XPath library](https://github.com/DesignLiquido/xpath), but cannot be called from a stylesheet because they are not registered. They are a good first contribution:
-
-- [ ] `codepoints-to-string()`, `string-to-codepoints()`, `compare()`, `normalize-unicode()`
-- [ ] `index-of()`, `deep-equal()`
-- [ ] `doc()`, `doc-available()`, `collection()`
-- [ ] `error()`
-
 These are missing:
 
 - [ ] `unparsed-text()`, `unparsed-text-available()`

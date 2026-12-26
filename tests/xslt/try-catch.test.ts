@@ -302,3 +302,32 @@ describe('xsl:try / xsl:catch (XSLT 3.0)', () => {
         });
     });
 });
+
+describe('errors attribute of xsl:catch', () => {
+    const caughtBy = async (expression: string, ...patterns: string[]) => {
+        const xmlParser = new XmlParser();
+        const catches = patterns.map((pattern) => `<xsl:catch errors="${pattern}">${pattern}</xsl:catch>`).join('');
+        return new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r/>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" xmlns:e="http://www.w3.org/2005/xqt-errors">
+                <xsl:output method="text"/><xsl:template match="/"><xsl:try><xsl:value-of select="${expression}"/>${catches}</xsl:try></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('compares the code and its namespace', async () => {
+        assert.equal(await caughtBy('error()', 'err:FOAR0001', 'f:FOER0000', 'err:FOER0000'), 'err:FOER0000');
+        assert.equal(await caughtBy("error(xs:QName('f:oops'))", 'err:*', 'f:oops'), 'f:oops');
+        assert.equal(await caughtBy("doc('missing.xml')", 'e:FODC0002'), 'e:FODC0002');
+    });
+
+    it('accepts wildcards and lists', async () => {
+        assert.equal(await caughtBy('error()', 'f:*', '*:FOER0000'), '*:FOER0000');
+        assert.equal(await caughtBy('error()', 'err:FOAR0001 err:FOER0000'), 'err:FOAR0001 err:FOER0000');
+    });
+
+    it('does not catch other errors', async () => {
+        await assert.rejects(caughtBy('error()', 'err:FOAR0001'), /FOER0000/);
+    });
+});
