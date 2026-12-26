@@ -543,6 +543,13 @@ After version 6.2.0:
 - `<xsl:comment>` writes `--` as `- -`, and `<xsl:processing-instruction>` writes `?>` as `? >`, as the standard requires. Before, text from the source document could end the comment or the processing instruction.
 - `mode` of `<xsl:template>` may be a list of modes, and `<xsl:apply-templates>` accepts `#current` and `#default`. Modes with a prefix are compared by namespace.
 - Templates with `mode="#all"` also match when `<xsl:apply-templates>` has no mode, as the XSLT standard requires. Before, they only matched when it had one.
+- In XSLT 2.0 and later, sequences may have items that are not nodes, such as numbers and strings:
+  - `<xsl:for-each>`, `<xsl:for-each-group>`, `<xsl:iterate>`, `<xsl:perform-sort>` and `<xsl:apply-templates>` go through them. Before, each one became an empty `<element/>`, and a single one was an error.
+  - `<xsl:sequence>`, `<xsl:copy-of>` and `<xsl:copy>` separate adjacent ones with a space, even if different instructions write them: `<xsl:sequence select="1"/><xsl:sequence select="2"/>` writes `1 2`. Use `<xsl:value-of>` to write them together.
+  - Attribute and text value templates write all the items of a sequence, separated by a space, as `<xsl:value-of>` does. `{/a/b}` has the text of every `b`: write `{/a/b[1]}` for the first one only.
+  - Without `data-type`, `<xsl:sort>` compares keys as numbers if all of them are numbers, as those of `select="number(@price)"` are.
+  - In `<xsl:for-each-group>`, an item is in the group of each key that `group-by` gives, and in none if it gives no key. `current-grouping-key()` keeps the type of the key.
+  - `<xsl:function>` returns maps, arrays and dates as they are. Before, they were converted to strings.
 
 #### Version 2
 

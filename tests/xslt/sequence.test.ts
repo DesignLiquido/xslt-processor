@@ -245,3 +245,75 @@ describe('xsl:sequence (XSLT 2.0)', () => {
         assert.equal(outXmlString, '<result><val>Alpha</val><val>Beta</val></result>');
     });
 });
+
+describe('sequences of atomic values', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('separates adjacent values with a space', async () => {
+        assert.equal(
+            await transform('<xsl:sequence select="1 to 3"/>'),
+            '<o>1 2 3</o>'
+        );
+        assert.equal(
+            await transform(`<xsl:sequence select="('a', '', 'b')"/>`),
+            '<o>a  b</o>'
+        );
+        assert.equal(
+            await transform('<xsl:for-each select="1 to 3"><xsl:sequence select="."/></xsl:for-each>'),
+            '<o>1 2 3</o>'
+        );
+    });
+
+    it('does not separate values from nodes and text', async () => {
+        assert.equal(
+            await transform('<xsl:sequence select="(1, 2, /r/i[1], 3)"/>'),
+            '<o>1 2<i k="a">1</i>3</o>'
+        );
+        assert.equal(
+            await transform('<xsl:sequence select="1"/>x<xsl:sequence select="2"/><xsl:value-of select="3"/>'),
+            '<o>1x23</o>'
+        );
+    });
+
+    it('keeps the values of variables and parameters', async () => {
+        assert.equal(
+            await transform('<xsl:variable name="v" select="(1, 2, 3)"/><xsl:value-of select="sum($v), count($v), $v[2]"/>'),
+            '<o>6 3 2</o>'
+        );
+        assert.equal(
+            await transform('<xsl:value-of select="count($p), $p[2]"/>', '2.0', '<xsl:param name="p"/>', [{ name: 'p', value: ['a', 'b'] }]),
+            '<o>2 b</o>'
+        );
+    });
+
+    it('passes them to stylesheet functions, and returns them', async () => {
+        assert.equal(
+            await transform('<xsl:value-of select="f:range(3)" separator=","/>|<xsl:value-of select="f:total((1, 2, 3))"/>',
+                '2.0',
+                '<xsl:function name="f:range"><xsl:param name="n"/><xsl:sequence select="1 to $n"/></xsl:function>' +
+                '<xsl:function name="f:total"><xsl:param name="n" as="xs:integer*"/><xsl:sequence select="sum($n)"/></xsl:function>'),
+            '<o>1,2,3|6</o>'
+        );
+    });
+
+    it('gives one item for each value to xsl:value-of and xsl:attribute', async () => {
+        assert.equal(
+            await transform('<xsl:value-of separator=","><xsl:sequence select="1 to 3"/></xsl:value-of>'),
+            '<o>1,2,3</o>'
+        );
+        assert.equal(
+            await transform('<xsl:attribute name="a"><xsl:sequence select="1 to 3"/></xsl:attribute>'),
+            '<o a="123"/>'
+        );
+    });
+});

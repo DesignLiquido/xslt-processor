@@ -285,3 +285,26 @@ describe('xsl:iterate (XSLT 3.0)', () => {
         });
     });
 });
+
+describe('xsl:iterate with atomic values', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('makes each value the context item', async () => {
+        assert.equal(
+            await transform('<xsl:iterate select="1 to 3"><xsl:param name="s" select="0"/><v><xsl:value-of select=". + $s"/></v>' +
+                '<xsl:next-iteration><xsl:with-param name="s" select="$s + ."/></xsl:next-iteration></xsl:iterate>',
+                '3.0'),
+            '<o><v>1</v><v>3</v><v>6</v></o>'
+        );
+    });
+});

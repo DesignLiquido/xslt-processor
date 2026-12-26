@@ -41,6 +41,7 @@ import {
 } from '../constants';
 
 import { StringValue, NodeSetValue, NodeValue, NumberValue, BooleanValue } from '../xpath/values';
+import { ItemNode, atomicToString, unwrapItem } from '../xpath/item-node';
 import { XsltDecimalFormatSettings, XsltOptions } from './types';
 import {
     PackageRegistry,
@@ -59,6 +60,8 @@ import {
     StreamingChildProcessor
 } from './streaming';
 import {
+    isItemPattern,
+    matchesItemPattern,
     collectAndExpandTemplates,
     nodeMatchesPattern,
     findNextRules,
@@ -184,6 +187,10 @@ export class Xslt {
     outputVersion: string;
     outputIndent: boolean;
     itemSeparator: string;
+
+    /** The items that gave the text nodes written by `writeItem`. */
+    private writtenItems: WeakMap<XNode, ItemNode> = new WeakMap();
+
     /** The attributes of `xsl:output` that are only used to serialize the result. */
     private outputProperties: Partial<XmlOutputOptions> = {};
     version: string;
@@ -517,18 +524,7 @@ export class Xslt {
                     break;
                 case 'copy-of':
                     select = xmlGetAttribute(template, 'select');
-                    value = this.xPath.xPathEval(select, context);
-                    const destinationNode = output || this.outputDocument;
-                    if (value.type === 'node-set') {
-                        nodes = value.nodeSetValue();
-                        for (let i = 0; i < nodes.length; ++i) {
-                            this.xsltCopyOf(destinationNode, nodes[i]);
-                        }
-                    } else {
-                        let node = domCreateTextNode(this.outputDocument, value.stringValue());
-                        node.siblingPosition = destinationNode.childNodes.length;
-                        domAppendChild(destinationNode, node);
-                    }
+                    this.writeItems(context, select, output || this.outputDocument);
                     break;
                 case 'accumulator':
                     this.xsltAccumulator(context, template);
@@ -757,7 +753,7 @@ export class Xslt {
     protected async xsltApplyTemplates(context: ExprContext, template: XNode, output?: XNode) {
         const select = xmlGetAttribute(template, 'select');
         const nodes: XNode[] = select
-        ? this.removeStrippedWhitespace(this.xPath.xPathEval(select, context).nodeSetValue())
+        ? this.removeStrippedWhitespace(this.xPath.xPathEvalItems(select, context))
         : this.getChildNodesToProcess(context.nodeList[context.position]);
 
         const onEmpty = this.findConditionalChild(template, 'on-empty');
@@ -1283,6 +1279,10 @@ export class Xslt {
      * @returns {XNode|null} If an element node was created, the element node. Otherwise, null.
      */
     protected xsltCopy(destination: XNode, source: XNode): XNode {
+        if (source instanceof ItemNode) {
+            this.writeItem(destination, source);
+            return null;
+        }
         if (source.nodeType == DOM_ELEMENT_NODE) {
             let node = domCreateElement(this.outputDocument, source.nodeName);
             // node.transformedNodeName = source.nodeName;
@@ -1755,7 +1755,7 @@ export class Xslt {
      */
     protected async xsltForEach(context: ExprContext, template: XNode, output?: XNode) {
         const select = xmlGetAttribute(template, 'select');
-        const nodes = this.xPath.xPathEval(select, context).nodeSetValue();
+        const nodes = this.xPath.xPathEvalItems(select, context);
         const onEmpty = this.findConditionalChild(template, 'on-empty');
         const onNonEmpty = this.findConditionalChild(template, 'on-non-empty');
 
@@ -1820,7 +1820,7 @@ export class Xslt {
         }
 
         // Get the items to group
-        const items = this.xPath.xPathEval(select, context).nodeSetValue();
+        const items = this.xPath.xPathEvalItems(select, context);
         if (items.length === 0) {
             if (onEmpty) {
                 await this.xsltChildNodes(context.clone(), onEmpty, output);
@@ -1854,7 +1854,7 @@ export class Xslt {
             // Create context with first item of group as context node
             const groupContext = context.clone(group.items, 0);
             // Set current group and grouping key for current-group() and current-grouping-key() functions
-            groupContext.currentGroup = group.items;
+            groupContext.currentGroup = group.items.map(unwrapItem);
             groupContext.currentGroupingKey = group.key;
 
             await this.xsltChildNodesExcludingConditional(groupContext, template, output);
@@ -1863,26 +1863,38 @@ export class Xslt {
 
     /**
      * Group items by a computed key value.
-     * Items with the same key are placed in the same group.
+     * Items with the same key are placed in the same group. An item with more than one
+     * key is in the group of each, and one without keys is in none.
      */
     private groupByKey(items: XNode[], keyExpr: string, context: ExprContext): { key: any; items: XNode[] }[] {
-        const groupMap = new Map<string, { key: any; items: XNode[] }>();
-        const groupOrder: string[] = []; // Maintain insertion order
+        // A Map keeps the order of first occurrence.
+        const groups = new Map<string, { key: any; items: XNode[] }>();
 
         for (const item of items) {
-            const itemContext = context.clone([item], 0);
-            const keyValue = this.xPath.xPathEval(keyExpr, itemContext);
-            const keyString = keyValue.stringValue();
-
-            if (!groupMap.has(keyString)) {
-                groupMap.set(keyString, { key: keyString, items: [] });
-                groupOrder.push(keyString);
-            }
-            groupMap.get(keyString)!.items.push(item);
+            const keys = new Map(this.evaluateGroupingKeys(item, keyExpr, context));
+            keys.forEach((key, id) => {
+                const group = groups.get(id);
+                if (group) {
+                    group.items.push(item);
+                } else {
+                    groups.set(id, { key, items: [item] });
+                }
+            });
         }
 
-        // Return groups in order of first occurrence
-        return groupOrder.map(key => groupMap.get(key)!);
+        return Array.from(groups.values());
+    }
+
+    /**
+     * Evaluates the grouping keys of an item.
+     * @returns Pairs of a string that identifies the key, and the key. A number is
+     * not equal to a string, even if they look the same.
+     */
+    private evaluateGroupingKeys(item: XNode, keyExpr: string, context: ExprContext): [string, any][] {
+        return this.xPath.xPathEvalSequence(keyExpr, context.clone([item], 0)).map((value) => {
+            const key = value instanceof XNode ? xmlValue(value) : value;
+            return [`${typeof key} ${this.itemToString(key)}`, key];
+        });
     }
 
     /**
@@ -1891,20 +1903,20 @@ export class Xslt {
      */
     private groupAdjacent(items: XNode[], keyExpr: string, context: ExprContext): { key: any; items: XNode[] }[] {
         const groups: { key: any; items: XNode[] }[] = [];
-        let currentKey: string | null = null;
+        let currentId: string | null = null;
+        let currentKey: any = null;
         let currentGroup: XNode[] = [];
 
         for (const item of items) {
-            const itemContext = context.clone([item], 0);
-            const keyValue = this.xPath.xPathEval(keyExpr, itemContext);
-            const keyString = keyValue.stringValue();
+            const [id, key] = this.evaluateGroupingKeys(item, keyExpr, context)[0] ?? ['', ''];
 
-            if (currentKey === null || keyString !== currentKey) {
+            if (id !== currentId) {
                 // Start a new group
                 if (currentGroup.length > 0) {
                     groups.push({ key: currentKey, items: currentGroup });
                 }
-                currentKey = keyString;
+                currentId = id;
+                currentKey = key;
                 currentGroup = [item];
             } else {
                 // Add to current group
@@ -1935,6 +1947,19 @@ export class Xslt {
     }
 
     /**
+     * Checks if an item to group matches the pattern of `group-starting-with` or
+     * `group-ending-with`. Only the pattern `.` matches items that aren't nodes.
+     */
+    private matchesGroupPattern(item: XNode, pattern: string, context: ExprContext): boolean {
+        if (isItemPattern(pattern)) {
+            return matchesItemPattern(item, pattern, context, this.xPath);
+        }
+        // Convert pattern to self:: expression for proper matching
+        return !(item instanceof ItemNode) &&
+            this.xPath.xPathEval(this.patternToSelfExpression(pattern), context.clone([item], 0)).booleanValue();
+    }
+
+    /**
      * Group items starting with items that match a pattern.
      * A new group starts when an item matches the pattern.
      */
@@ -1942,13 +1967,9 @@ export class Xslt {
         const groups: { key: any; items: XNode[] }[] = [];
         let currentGroup: XNode[] = [];
         let groupIndex = 0;
-        // Convert pattern to self:: expression for proper matching
-        const selfPattern = this.patternToSelfExpression(pattern);
 
         for (const item of items) {
-            const itemContext = context.clone([item], 0);
-            // Check if item matches the pattern
-            const matches = this.xPath.xPathEval(selfPattern, itemContext).booleanValue();
+            const matches = this.matchesGroupPattern(item, pattern, context);
 
             if (matches && currentGroup.length > 0) {
                 // Start a new group (save previous)
@@ -1979,15 +2000,12 @@ export class Xslt {
         const groups: { key: any; items: XNode[] }[] = [];
         let currentGroup: XNode[] = [];
         let groupIndex = 0;
-        // Convert pattern to self:: expression for proper matching
-        const selfPattern = this.patternToSelfExpression(pattern);
 
         for (const item of items) {
             currentGroup.push(item);
 
-            const itemContext = context.clone([item], 0);
             // Check if item matches the pattern (ends the group)
-            const matches = this.xPath.xPathEval(selfPattern, itemContext).booleanValue();
+            const matches = this.matchesGroupPattern(item, pattern, context);
 
             if (matches) {
                 // End the current group
@@ -2023,7 +2041,7 @@ export class Xslt {
         }
 
         // Evaluate the sequence to iterate over
-        const items = this.xPath.xPathEval(select, context).nodeSetValue();
+        const items = this.xPath.xPathEvalItems(select, context);
         if (items.length === 0) {
             // Process on-completion even with empty sequence
             const onCompletionElements = Array.from(template.childNodes || []).filter(
@@ -2251,8 +2269,7 @@ export class Xslt {
         let contextItem = null;
         const contextItemAttr = xmlGetAttribute(template, 'context-item');
         if (contextItemAttr) {
-            const contextItemResult = this.xPath.xPathEval(contextItemAttr, context);
-            const items = contextItemResult.nodeSetValue();
+            const items = this.xPath.xPathEvalItems(contextItemAttr, context);
             if (items.length > 0) {
                 contextItem = items[0];
             }
@@ -2268,32 +2285,7 @@ export class Xslt {
         }
 
         try {
-            // Evaluate the dynamic XPath expression
-            const result = this.xPath.xPathEval(xpathExpr, evalContext);
-
-            // Output the result based on its type
-            const destinationNode = output || this.outputDocument;
-
-            if (result.type === 'node-set') {
-                // For node-sets, copy each node
-                const nodes = result.nodeSetValue();
-                for (const node of nodes) {
-                    this.xsltCopyOf(destinationNode, node);
-                }
-            } else if (result.type === 'array' && (result as any).arrayValue) {
-                // For arrays, serialize to text
-                const arrayItems = (result as any).arrayValue();
-                for (const item of arrayItems) {
-                    let textNode = domCreateTextNode(this.outputDocument, item.stringValue());
-                    textNode.siblingPosition = destinationNode.childNodes.length;
-                    domAppendChild(destinationNode, textNode);
-                }
-            } else {
-                // For other types, output as text
-                let textNode = domCreateTextNode(this.outputDocument, result.stringValue());
-                textNode.siblingPosition = destinationNode.childNodes.length;
-                domAppendChild(destinationNode, textNode);
-            }
+            this.writeItems(evalContext, xpathExpr, output || this.outputDocument);
         } catch (error: any) {
             // Wrap XPath errors as XSLT dynamic errors
             throw new Error(`Dynamic XPath evaluation error in xsl:evaluate: ${error.message}`);
@@ -3827,7 +3819,8 @@ export class Xslt {
                 const select = xmlGetAttribute(childNode, 'select') || '.';
                 sort.push({
                     expr: this.xPath.xPathParseWithFallback(select, undefined, context.xsltVersion),
-                    type: this.evaluateOptionalAttribute(childNode, 'data-type', outerContext) || 'text',
+                    type: this.evaluateOptionalAttribute(childNode, 'data-type', outerContext) ||
+                        (this.isXslt10(context) ? 'text' : ''),
                     order: this.evaluateOptionalAttribute(childNode, 'order', outerContext) || 'ascending',
                     lang: this.evaluateOptionalAttribute(childNode, 'lang', outerContext),
                     caseOrder: this.evaluateOptionalAttribute(childNode, 'case-order', outerContext)
@@ -4374,8 +4367,10 @@ export class Xslt {
                 try {
                     // For initial template selection, evaluate patterns from document root
                     // without axis override to ensure consistent matching for all patterns
-                    const matchedNodes = this.xsltMatch(t.matchPattern, contextClone);
-                    if (matchedNodes.includes(rootNode)) {
+                    const isMatch = isItemPattern(t.matchPattern) && context.xsltVersion === '3.0'
+                        ? matchesItemPattern(rootNode, t.matchPattern, contextClone, this.xPath)
+                        : this.xsltMatch(t.matchPattern, contextClone).includes(rootNode);
+                    if (isMatch) {
                         matchCandidates.push({ priority: t });
                     }
                 } catch (e) {
@@ -4613,7 +4608,11 @@ export class Xslt {
 
         const fragment = domCreateDocumentFragment(this.outputDocument);
         await this.xsltChildNodes(context, template, fragment);
-        return toText(fragment);
+        // Only xsl:attribute doesn't separate the items of its content by default.
+        const hasItems = fragment.childNodes.some((child) => this.writtenItems.has(child));
+        return hasItems && this.isXsltElement(template, 'attribute')
+            ? this.joinContent(fragment, '')
+            : toText(fragment);
     }
 
     /**
@@ -4630,24 +4629,31 @@ export class Xslt {
     private async evaluateContentText(context: ExprContext, template: XNode, separator: string = ''): Promise<string> {
         const fragment = domCreateDocumentFragment(this.outputDocument);
         await this.xsltChildNodes(context, template, fragment);
+        return this.joinContent(fragment, separator);
+    }
 
+    private joinContent(content: XNode, separator: string): string {
         const strings: string[] = [];
-        let previousWasText = false;
-        for (const child of fragment.childNodes) {
-            if (child.nodeType === DOM_ATTRIBUTE_NODE) {
-                continue;
-            }
-            const isText = this.isTextNode(child);
-            const text = xmlValue(child);
-            if (isText && previousWasText) {
-                strings[strings.length - 1] += text;
-            } else {
+        let text = '';
+        const endText = () => {
+            if (text !== '') {
                 strings.push(text);
             }
-            previousWasText = isText;
-        }
+            text = '';
+        };
 
-        return strings.filter((s) => s !== '').join(separator);
+        for (const child of content.childNodes) {
+            const item = this.writtenItems.get(child);
+            if (!item && this.isTextNode(child)) {
+                text += xmlValue(child);
+            } else if (child.nodeType !== DOM_ATTRIBUTE_NODE) {
+                endText();
+                strings.push(xmlValue(item ?? child));
+            }
+        }
+        endText();
+
+        return strings.join(separator);
     }
 
     /**
@@ -4672,6 +4678,36 @@ export class Xslt {
     }
 
     /**
+     * Evaluates an expression, and writes copies of its nodes and the text of its other items.
+     * @param context The expression context.
+     * @param select The expression.
+     * @param destination The node to write to.
+     */
+    private writeItems(context: ExprContext, select: string, destination: XNode): void {
+        if (this.isXslt10(context)) {
+            const value = this.xPath.xPathEval(select, context);
+            if (!(value instanceof NodeSetValue)) {
+                this.appendText(value.stringValue(), destination);
+                return;
+            }
+        }
+
+        for (const item of this.xPath.xPathEvalItems(select, context)) {
+            this.xsltCopyOf(destination, item);
+        }
+    }
+
+    /**
+     * Writes the text of an item that is not a node. Adjacent ones, even if written by
+     * different instructions, are separated by a space (XSLT 2.0 section 5.7.1).
+     */
+    private writeItem(destination: XNode, item: ItemNode): void {
+        const previous = destination.childNodes[destination.childNodes.length - 1];
+        const separator = previous && this.writtenItems.has(previous) ? ' ' : '';
+        this.writtenItems.set(this.appendText(separator + item.nodeValue, destination), item);
+    }
+
+    /**
      * Converts an item of an XPath 2.0+ sequence to a string: a node gives
      * its string value, an array the strings of its members, and an atomic
      * value its canonical lexical form.
@@ -4688,22 +4724,7 @@ export class Xslt {
                 .map((member: any) => this.itemToString(member))
                 .join(' ');
         }
-        if (typeof item === 'boolean') {
-            return item ? 'true' : 'false';
-        }
-        if (typeof item === 'number') {
-            if (Number.isNaN(item)) {
-                return 'NaN';
-            }
-            if (item === Infinity) {
-                return 'INF';
-            }
-            if (item === -Infinity) {
-                return '-INF';
-            }
-            return String(item);
-        }
-        return item === null || item === undefined ? '' : String(item);
+        return atomicToString(item);
     }
 
     /**
@@ -4719,24 +4740,9 @@ export class Xslt {
      */
     protected async xsltSequence(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
         const select = xmlGetAttribute(template, 'select');
-        const destinationNode = output || this.outputDocument;
 
         if (select) {
-            // Evaluate the select expression
-            const result: any = this.xPath.xPathEval(select, context);
-
-            if (result.type === 'node-set') {
-                // For node sequences, output each node
-                const nodes = result.nodeSetValue();
-                for (const node of nodes) {
-                    this.xsltCopyOf(destinationNode, node);
-                }
-            } else {
-                // For atomic values (string, number, boolean), output as text
-                const textNode = domCreateTextNode(this.outputDocument, result.stringValue());
-                textNode.siblingPosition = destinationNode.childNodes.length;
-                domAppendChild(destinationNode, textNode);
-            }
+            this.writeItems(context, select, output || this.outputDocument);
         } else {
             // No select attribute - process child content
             await this.xsltChildNodes(context, template, output);
@@ -4954,14 +4960,16 @@ export class Xslt {
         } else if (value && typeof value === 'object' && 'nodeType' in value) {
             return new NodeSetValue([value as XNode]);
         } else if (Array.isArray(value)) {
-            return new NodeSetValue(value);
+            return this.xPath.toNodeValue(value);
         } else if (typeof value === 'number') {
             return new NumberValue(value);
         } else if (typeof value === 'boolean') {
             return new BooleanValue(value);
-        } else {
-            return new StringValue(String(value ?? ''));
         }
+
+        // Maps, arrays, functions, dates, etc.
+        const converted = this.xPath.toNodeValue(value);
+        return converted instanceof NodeSetValue ? new StringValue(String(value ?? '')) : converted;
     }
 
     /**
@@ -5041,17 +5049,8 @@ export class Xslt {
                     const select = xmlGetAttribute(child, 'select');
                     if (select) {
                         // Evaluate the select expression and return
-                        const result = this.xPath.xPathEval(select, functionContext);
-                        // Return as the appropriate type
-                        if (result.type === 'number') {
-                            return result.numberValue();
-                        } else if (result.type === 'boolean') {
-                            return result.booleanValue();
-                        } else if (result.type === 'node-set') {
-                            return result.nodeSetValue();
-                        } else {
-                            return result.stringValue();
-                        }
+                        const items = this.xPath.xPathEvalSequence(select, functionContext);
+                        return items.length === 1 && !(items[0] instanceof XNode) ? items[0] : items;
                     }
                 } else if (this.isXsltElement(child, 'value-of')) {
                     const select = xmlGetAttribute(child, 'select');
@@ -5167,7 +5166,7 @@ export class Xslt {
         // Get items to sort
         let items: XNode[];
         if (select) {
-            items = this.xPath.xPathEval(select, context).nodeSetValue();
+            items = this.xPath.xPathEvalItems(select, context);
         } else {
             // If no select, look for xsl:sequence children to provide items
             const sequenceChildren: XNode[] = [];
@@ -5181,7 +5180,7 @@ export class Xslt {
             for (const child of sequenceChildren) {
                 await this.xsltProcessContext(context, child, fragment);
             }
-            items = Array.from(fragment.childNodes);
+            items = fragment.childNodes.map((node) => this.writtenItems.get(node) ?? node);
         }
 
         if (items.length === 0) {
@@ -5414,11 +5413,12 @@ export class Xslt {
         );
     }
 
-    private appendText(text: string, output: XNode) {
+    private appendText(text: string, output: XNode): XNode {
         const node = domCreateTextNode(this.outputDocument, text);
         // Set siblingPosition to preserve insertion order during serialization
         node.siblingPosition = output.childNodes.length;
         domAppendChild(output, node);
+        return node;
     }
 
     private supportsTextValueTemplates(): boolean {
@@ -5641,7 +5641,7 @@ export class Xslt {
     protected xsltAttributeValue(value: any, context: ExprContext) {
         return this.expandValueTemplate(
             value,
-            (expression) => this.xPath.xPathEval(expression, context).stringValue()
+            (expression) => this.evaluateTemplateExpression(expression, context)
         );
     }
 
@@ -5656,11 +5656,21 @@ export class Xslt {
     protected xsltTextValueTemplate(value: string, context: ExprContext): string {
         return this.expandValueTemplate(value, (expression) => {
             try {
-                return this.xPath.xPathEval(expression, context).stringValue();
+                return this.evaluateTemplateExpression(expression, context);
             } catch (e) {
                 throw new Error(`Error evaluating text value template expression "${expression}": ${e.message}`);
             }
         });
+    }
+
+    /**
+     * Evaluates an expression of a value template to a string. Since XSLT 2.0, it has
+     * all the items of the sequence, separated by spaces.
+     */
+    private evaluateTemplateExpression(expression: string, context: ExprContext): string {
+        return this.isXslt10(context)
+            ? this.xPath.xPathEval(expression, context).stringValue()
+            : this.evaluateSelectText(context, expression);
     }
 
     /**

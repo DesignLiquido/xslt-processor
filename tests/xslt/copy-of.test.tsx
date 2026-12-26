@@ -100,3 +100,35 @@ describe('xsl:copy-of', () => {
         assert.equal(result, '<r a="1"><i>1</i></r>');
     });
 });
+
+describe('xsl:copy-of and xsl:copy with atomic values', () => {
+    const transform = async (body: string, version = '2.0', topLevel = '', parameters: any[] = []) => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ parameters }).xsltProcess(
+            xmlParser.xmlParse('<r><i k="a">1</i><i k="b">2</i><i k="a">3</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                    xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:f="urn:f" exclude-result-prefixes="xs f">
+                ${topLevel}<xsl:template match="/"><o>${body}</o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('write the values separated by a space', async () => {
+        assert.equal(
+            await transform('<xsl:copy-of select="(1, 2, 3)"/>'),
+            '<o>1 2 3</o>'
+        );
+        assert.equal(
+            await transform('<xsl:for-each select="1 to 3"><xsl:copy/></xsl:for-each>'),
+            '<o>1 2 3</o>'
+        );
+    });
+
+    it('do not separate them in XSLT 1.0', async () => {
+        assert.equal(
+            await transform('<xsl:copy-of select="1"/><xsl:copy-of select="2"/>', '1.0'),
+            '<o>12</o>'
+        );
+    });
+});

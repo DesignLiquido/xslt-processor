@@ -87,6 +87,7 @@ Construct a sequence from any items (nodes, atomic values, or mixed).
 - Returns the result of evaluating `select` directly
 - Does NOT create a document fragment (unlike `xsl:copy-of`)
 - Essential for returning atomic values from templates
+- Adjacent atomic values are separated by a space: `1 to 3` writes `1 2 3`
 
 ---
 

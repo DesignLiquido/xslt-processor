@@ -1,6 +1,7 @@
 import { XNode } from "../dom/xnode";
 import { DOM_ELEMENT_NODE } from '../constants';
 import { ExprContext, XPath, MatchResolver, Expression, LocationExpr, UnionExpr } from "../xpath";
+import { ItemNode } from "../xpath/item-node";
 
 import { NodeTestAny, NodeTestComment, NodeTestElementOrAttribute, NodeTestName, NodeTestNC, NodeTestPI, NodeTestText } from "../xpath/node-tests";
 import { TemplatePriorityInterface, TemplateSelectionResultInterface } from "./template-mechanics";
@@ -161,6 +162,11 @@ function calculateDefaultPriorityFromExpression(expr: Expression, xPath: XPath):
     return 0.5;
 }
 
+/** The default priority of a pattern for which `isItemPattern` is true (XSLT 3.0 section 6.5). */
+function calculateItemPatternPriority(pattern: string): number {
+    return pattern.trim() === '.' ? -1 : 1;
+}
+
 /**
  * Calculate the default priority for an XSLT pattern string.
  *
@@ -173,6 +179,10 @@ export function calculateDefaultPriority(
     xPath: XPath,
     warningsCallback?: (...args: any[]) => void
 ): number {
+    if (isItemPattern(pattern)) {
+        return calculateItemPatternPriority(pattern);
+    }
+
     try {
         // Parse without axis override to preserve original axis for priority calculation
         const expr = xPath.xPathParseWithFallback(pattern);
@@ -277,6 +287,10 @@ function isTemplate(node: XNode): boolean {
  * @returns The default priority for this single pattern
  */
 function calculateSinglePatternPriority(pattern: string, xPath: XPath): number {
+    if (isItemPattern(pattern)) {
+        return calculateItemPatternPriority(pattern);
+    }
+
     try {
         const expr = xPath.xPathParseWithFallback(pattern);
         // Use the same logic as calculateDefaultPriorityFromExpression but
@@ -413,6 +427,24 @@ function splitUnionPattern(pattern: string): string[] {
     return alternatives;
 }
 
+/** Whether a pattern is `.`, with predicates or not (XSLT 3.0). It matches any item. */
+export function isItemPattern(pattern: string): boolean {
+    return /^\.\s*(\[|$)/.test(pattern.trim());
+}
+
+/**
+ * Checks if an item matches a pattern for which `isItemPattern` is true.
+ * @param item The node, or the `ItemNode` of any other item.
+ * @param pattern The pattern.
+ * @param context The expression context.
+ * @param xPath The XPath instance.
+ */
+export function matchesItemPattern(item: XNode, pattern: string, context: ExprContext, xPath: XPath): boolean {
+    // The parser doesn't accept predicates after `.`.
+    const expression = pattern.trim().replace('.', 'self::node()');
+    return xPath.xPathEvalSequence(expression, context.clone([item], 0)).length > 0;
+}
+
 /**
  * Check if a node matches a single (non-union) pattern.
  *
@@ -430,6 +462,15 @@ function nodeMatchesSinglePattern(
     matchResolver: MatchResolver,
     xPath: XPath
 ): boolean {
+    if (isItemPattern(pattern) && context.xsltVersion === '3.0') {
+        return matchesItemPattern(node, pattern, context, xPath);
+    }
+
+    // The other patterns only match nodes.
+    if (node instanceof ItemNode) {
+        return false;
+    }
+
     // Special case for root pattern "/"
     if (pattern === '/') {
         return node.nodeName === '#document';
