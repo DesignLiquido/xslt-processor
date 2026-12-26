@@ -110,4 +110,12 @@ describe('sorting atomic values', () => {
             '<o>1 2 3</o>'
         );
     });
+
+    it('gives the position in the unsorted list to the sort key', async () => {
+        const sort = '<xsl:sort select="position()" data-type="number" order="descending"/>';
+        assert.equal(
+            await transform(`<xsl:for-each select="/r/i">${sort}<xsl:value-of select="."/></xsl:for-each>`, '1.0'),
+            '<o>321</o>'
+        );
+    });
 });

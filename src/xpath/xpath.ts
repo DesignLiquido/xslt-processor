@@ -168,19 +168,25 @@ export class XPath {
      * Sort nodes in context according to sort specifications.
      * @param context The expression context with nodes to sort.
      * @param sort Array of sort specifications.
+     * @param createKeyContext Creates the context to evaluate the keys of the node at an index.
+     * @returns The previous indexes of the nodes, in their new order.
      */
-    xPathSort(context: ExprContext, sort: SortKeyDefinition[]) {
+    xPathSort(
+        context: ExprContext,
+        sort: SortKeyDefinition[],
+        createKeyContext: (index: number) => ExprContext = (index) => context.clone(context.nodeList, index)
+    ): number[] {
         if (sort.length === 0) {
-            return;
+            return context.nodeList.map((_node, index) => index);
         }
 
         const sortList: { node: XNode; index: number; keys: any[] }[] = [];
 
         for (let i = 0; i < context.contextSize(); ++i) {
             const node = context.nodeList[i];
-            const clonedContext = context.clone([node], 0);
+            const keyContext = createKeyContext(i);
             const keys = sort.map((definition) => {
-                const value = definition.expr.evaluate(clonedContext);
+                const value = definition.expr.evaluate(keyContext);
                 const isNumber = definition.type === 'number' ||
                     (definition.type !== 'text' && value instanceof NumberValue);
                 return isNumber ? value.numberValue() : value.stringValue();
@@ -218,6 +224,7 @@ export class XPath {
 
         context.nodeList = nodes;
         context.setNode(0);
+        return sortList.map(({ index }) => index);
     }
 
     /**

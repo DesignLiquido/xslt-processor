@@ -154,7 +154,7 @@ export class ExprContext {
 
     /**
      * User-defined XSLT functions from xsl:function declarations.
-     * Maps QName (namespace:localname) to function definition info.
+     * Maps the name and the number of parameters, as in `f:name#2`, to function definition info.
      */
     userDefinedFunctions?: Map<string, {
         functionDef: XNode;

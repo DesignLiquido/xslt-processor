@@ -25,12 +25,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### Incomplete instructions
 
-- [ ] `xsl:for-each-group`: `xsl:sort` is ignored.
-- [ ] `xsl:function`: functions with the same name and a different number of parameters are not told apart.
 - [ ] `xsl:copy-of`: `copy-namespaces`.
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).
-- [ ] `xsl:param`: `required="yes"` is not enforced.
 - [ ] `xsl:variable`: `as` neither converts nor checks the value.
 - [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
 - [ ] `use-when` is ignored.
@@ -95,6 +92,7 @@ These are incomplete:
 
 ### Packages
 
+- [ ] Functions of a used package with the same name and a different number of parameters are not told apart.
 - [ ] `xsl:use-package` is only accepted inside `xsl:package`, not inside `xsl:stylesheet`.
 - [ ] `match` templates without a name are not found through a used package, and cannot be overridden.
 - [ ] Variables of a used package are not visible in templates.
@@ -111,6 +109,7 @@ Documents are always loaded whole into memory.
 
 ### XPath 3.0 and 3.1
 
+- [ ] References to stylesheet functions, such as `for-each($items, f:double#1)`, lose the first argument.
 - [ ] Partial function application, such as `concat(?, 'b')`.
 - [ ] `parse-xml()`, `parse-xml-fragment()`, `json-doc()`, `unparsed-text-lines()`
 - [ ] `function-lookup()`, `transform()`, `random-number-generator()`
