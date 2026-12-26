@@ -209,6 +209,7 @@ const xslt = new Xslt({
     - **Must be synchronous** — `document()` is evaluated synchronously during XPath evaluation, so it can't `await` a fetch. Pre-load and cache documents ahead of time if they come from an async source.
     - Inherited automatically by nested contexts (e.g. inside `xsl:for-each`, `xsl:apply-templates`), so it only needs to be set once on the `Xslt` constructor.
 - `collectionLoader` (`(uri?: string) => XNode[] | null`, optional): resolves the URI passed to the XPath `collection()` function, or `undefined` for the default collection. Must return the nodes of the collection, usually parsed documents, or `null`/`undefined` if there is no such collection, which is an error (`FODC0002`). Like `documentLoader`, it must be synchronous. Not set by default.
+- `textLoader` (`(uri: string, encoding?: string) => string | null`, optional): resolves the URI passed to the XPath functions `unparsed-text()` and `unparsed-text-available()`. A relative URI is resolved first against the location of the stylesheet module, if `stylesheetUri` is given. Must return the text, or `null`/`undefined` if it can't be loaded, which is an error (`FOUT1170`) in `unparsed-text()`. The encoding is the second argument of the function, if there is one. Like `documentLoader`, it must be synchronous. It is called once for each URI and encoding in a transformation. Not set by default.
 
 **`documentLoader` examples:**
 

@@ -59,6 +59,14 @@ export type XsltOptions = {
      */
     collectionLoader?: (uri?: string) => XNode[] | null,
     /**
+     * Loader used by the XPath functions `unparsed-text()` and `unparsed-text-available()`.
+     * Takes the URI of a text, resolved against the location of the stylesheet if it is
+     * known, and the encoding given to the function, if any. Returns the text, or
+     * `null`/`undefined` if it can't be loaded. Must be synchronous. It is called once for
+     * each URI and encoding in a transformation.
+     */
+    textLoader?: (uri: string, encoding?: string) => string | null,
+    /**
      * When `true`, whitespace-only text nodes are left out of the serialized output
      * unless they come from `xsl:text`. This was the default behaviour before
      * version 6. By default (`false`), they are written, as the XSLT standard requires;
