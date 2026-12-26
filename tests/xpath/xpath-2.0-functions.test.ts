@@ -348,3 +348,77 @@ describe('unparsed-text(), static-base-uri() and resolve-uri()', () => {
         expect(await run(content, {}, imported)).toBe(`lib-lib-${base}/lib/i.xsl-main`);
     });
 });
+
+describe.each(['2.0', '3.0'])('Regular expressions in XSLT %s', (version) => {
+    it.each([
+        ["matches('ABC', 'b', 'i')", 'true'],
+        ["matches('a-1.b', '^\\i\\c*$')", 'true'],
+        ["matches('1a', '^\\i\\c*$')", 'false'],
+        ["replace('a1b22', '[\\p{Nd}-[2]]', '#')", 'a#b22'],
+        ["replace('2024-05-06', '(\\d+)-(\\d+)-(\\d+)', '$3/$2/$1')", '06/05/2024'],
+        ["count(tokenize(',a,,b', ','))", '4'],
+        ["string-join(tokenize(' a  b '), '|')", 'a|b'],
+        ["replace(d[1], '-', '')", '20240131'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluate(expression, version)).toBe(`[${expected}]`);
+    });
+
+    it('fail with the code of the error', async () => {
+        await expect(evaluate("matches('a', '(')", version)).rejects.toThrow('FORX0002');
+        await expect(evaluate("matches('a', 'a', 'z')", version)).rejects.toThrow('FORX0001');
+    });
+});
+
+describe('element-available()', () => {
+    it.each([
+        ['xsl:for-each-group', 'true'],
+        ['xsl:try', 'true'],
+        ['xsl:template', 'true'],
+        ['xsl:assert', 'false'],
+        ['f:if', 'false'],
+        ['if', 'false'],
+        ['z:if', 'false'],
+        ['Q{http://www.w3.org/1999/XSL/Transform}if', 'true'],
+    ])('%s is %s', async (name, expected) => {
+        expect(await evaluate(`element-available('${name}')`)).toBe(`[${expected}]`);
+    });
+
+    it('uses the namespaces declared around it', async () => {
+        const uri = 'http://www.w3.org/1999/XSL/Transform';
+        expect(await transform(
+            `<a xmlns:t="${uri}"><xsl:value-of select="element-available('t:if')"/></a>`
+        )).toContain('true');
+        expect(await transform(
+            `<a xmlns="${uri}x" xmlns:xsl="${uri}"><xsl:value-of select="element-available('if')"/></a>`
+        )).toContain('false');
+    });
+});
+
+describe('function-available()', () => {
+    const declarations = '<xsl:function name="f:one"><xsl:param name="a"/><xsl:sequence select="$a"/></xsl:function>';
+    const isAvailable = (args: string, version = '2.0') =>
+        transform(`<xsl:value-of select="function-available(${args})"/>`, version, declarations);
+
+    it.each([
+        ["'matches'", 'true'],
+        ["'fn:matches', 3", 'true'],
+        ["'matches', 4", 'false'],
+        ["'substring-before'", 'true'],
+        ["'current-group'", 'true'],
+        ["'unparsed-text', 2", 'true'],
+        ["'key', 1", 'false'],
+        ["'xs:date', 1", 'true'],
+        ["'f:one'", 'true'],
+        ["'f:one', 1", 'true'],
+        ["'f:one', 2", 'false'],
+        ["'f:two'", 'false'],
+        ["'nope'", 'false'],
+    ])('%s is %s', async (args, expected) => {
+        expect(await isAvailable(args)).toBe(expected);
+    });
+
+    it('depends on the version for the functions of XSLT 3.0', async () => {
+        expect(await isAvailable("'xml-to-json'", '2.0')).toBe('false');
+        expect(await isAvailable("'xml-to-json'", '3.0')).toBe('true');
+    });
+});

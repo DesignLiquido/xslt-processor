@@ -78,6 +78,8 @@ import {
     AccumulatorRegistry
 } from './xslt-accumulator';
 import { TemplatePriorityInterface, TemplateSelectionResultInterface } from './template-mechanics';
+import { XPathDynamicError } from '../xpath/lib/src/errors';
+import { createRegex } from '../xpath/lib/src/expressions/regex-parser';
 import { resolveUri } from './uri';
 import { classifyFormatCharacters, formatNumberWithToken, NumberFormatOptions } from './numbering';
 
@@ -4847,28 +4849,12 @@ export class Xslt {
             }
         }
 
-        // Build the regex with flags
-        let jsFlags = 'g'; // Always use global for analyze-string
-        for (const flag of flagsAttr) {
-            switch (flag) {
-                case 'i':
-                    jsFlags += 'i';
-                    break;
-                case 'm':
-                    jsFlags += 'm';
-                    break;
-                case 's':
-                    jsFlags += 's';
-                    break;
-                // 'x' (extended) would need special handling - skip for now
-            }
-        }
-
         let regex: RegExp;
         try {
-            regex = new RegExp(regexAttr, jsFlags);
+            regex = createRegex(regexAttr, flagsAttr, 'g');
         } catch (e) {
-            throw new Error(`Invalid regular expression in xsl:analyze-string: ${regexAttr}`);
+            const code = e.code === 'FORX0001' ? 'XTDE1145' : 'XTDE1140';
+            throw new XPathDynamicError(code, `Invalid regular expression in xsl:analyze-string: ${e.message}`);
         }
 
         // Process the string, alternating between matches and non-matches
@@ -4894,9 +4880,9 @@ export class Xslt {
 
             lastIndex = matchEnd;
 
-            // Prevent infinite loop on zero-length matches
+            // Prevent infinite loop on zero-length matches, without splitting a surrogate pair
             if (match[0].length === 0) {
-                regex.lastIndex++;
+                regex.lastIndex += inputString.codePointAt(matchEnd) > 0xffff ? 2 : 1;
             }
         }
 

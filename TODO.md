@@ -44,12 +44,10 @@ Please remove an item in the same PR that implements it. What was added in each 
 These are incomplete:
 
 - [ ] `document()`, `doc()`, `doc-available()` and `collection()` give relative URIs to their loader as they are written, instead of resolving them against the static base URI, as `unparsed-text()` does.
-- [ ] `matches()` ignores its flags.
 - [ ] `format-date()`, `format-time()` and `format-dateTime()` write ordinals and numbers in words only in English, and ignore their last argument, the place.
-- [ ] Regular expressions follow JavaScript syntax, so XSD classes such as `\i` and `\c` don't work.
 - [ ] `xs:QName` does not see the prefixes declared below the root of the stylesheet, and an unknown prefix is not an error. `QName()` and `resolve-QName()` give strings, such as `{uri}name`, that can't be compared with `xs:QName` values.
-- [ ] `max()` and `min()` compare strings as numbers if all of them are numbers: `max(('9', '10'))` gives `10`, not `9`. Text that is not a number gives `NaN` in `sum()` and `avg()`, instead of an error.
-- [ ] `element-available()` and `function-available()` return `false` for most XSLT 2.0+ instructions and XPath 2.0+ functions that do work.
+- [ ] Values of nodes without a type (`xs:untypedAtomic`) can't be told apart from strings once they are atomized, as in `data(@x)`. So `max()` and `min()` compare strings as numbers if all of them are numbers: `max(('9', '10'))` gives `10`, not `9`, and `sum()` and `avg()` accept such strings.
+- [ ] The `regex` and `flags` attributes of `xsl:analyze-string` are not attribute value templates, so `{2}` must be written as it is, not as `{{2}}`.
 
 ## XSLT 3.0
 

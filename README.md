@@ -559,6 +559,11 @@ After version 6.2.0:
 - In XPath 2.0 and later, `for`, `some` and `every` don't change the context: `.`, `position()` and relative paths mean the same inside and outside them. Use the variable, as in `for $x in item return $x/@id`, which gave nothing before when the variable had a node.
 - `documentLoader` is called once for each URI in a transformation, so `document()` always gives the same nodes for the same URI.
 - The `errors` attribute of `<xsl:catch>` matches the codes of all errors, by namespace, as in `err:FODC0002`. Before, most codes were only matched without the prefix. It accepts lists separated by spaces, and `*:name`.
+- Regular expressions follow the XPath syntax, in `matches()`, `replace()`, `tokenize()` and `<xsl:analyze-string>`. `\d` and `\w` match digits and letters of all scripts, and `\w` doesn't match `_`. What only JavaScript has, such as `\b` and lookaheads, still works.
+- `tokenize()` gives an empty string for a separator at the start or at the end, and between two separators together, as the standard requires. Before, it left them out. To ignore them, use `tokenize($text)`, which splits at whitespace, or add the predicate `[. != '']`.
+- `replace()` and `tokenize()` fail if the regular expression matches the empty string, and `replace()` fails if the replacement has a `$` that is not before a digit. Write it as `\$`.
+- In XPath 2.0 and later, text that is not a number is an error in `sum()` and `avg()`, and also in `max()` and `min()` if it comes from a node or is together with numbers. Before, the result was `NaN`.
+- `element-available()` and `function-available()` know all the instructions and functions that are supported. `element-available()` gives `false` for names that are not in the XSLT namespace, such as `if` without a prefix.
 
 #### Version 2
 
