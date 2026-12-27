@@ -78,6 +78,8 @@ import {
     AccumulatorRegistry
 } from './xslt-accumulator';
 import { TemplatePriorityInterface, TemplateSelectionResultInterface } from './template-mechanics';
+import { XPathDynamicError } from '../xpath/lib/src/errors';
+import { createRegex } from '../xpath/lib/src/expressions/regex-parser';
 import { resolveUri } from './uri';
 import { classifyFormatCharacters, formatNumberWithToken, NumberFormatOptions } from './numbering';
 
@@ -186,6 +188,12 @@ export class Xslt {
      * See {@link XsltOptions.collectionLoader}.
      */
     collectionLoader?: (uri?: string) => XNode[] | null;
+
+    /**
+     * Loader used by the `unparsed-text()` and `unparsed-text-available()` XPath functions.
+     * See {@link XsltOptions.textLoader}.
+     */
+    textLoader?: (uri: string, encoding?: string) => string | null;
 
     outputDocument: XDocument;
     outputMethod: 'xml' | 'html' | 'text' | 'name' | 'xhtml' | 'json' | 'adaptive';
@@ -365,6 +373,7 @@ export class Xslt {
         });
         this.documentLoader = options.documentLoader;
         this.collectionLoader = options.collectionLoader;
+        this.textLoader = options.textLoader;
         this.streamingProcessor = new StreamingProcessor({
             xPath: this.xPath,
             version: ''
@@ -438,6 +447,9 @@ export class Xslt {
         expressionContext.stylesheetRoot = stylesheet;
         expressionContext.documentLoader = this.documentLoader;
         expressionContext.collectionLoader = this.collectionLoader;
+        expressionContext.textLoader = this.textLoader;
+        expressionContext.findDecimalFormat = this.findDecimalFormat.bind(this);
+        expressionContext.stylesheetUri = this.options.stylesheetUri;
 
         if (this.options.parameters.length > 0) {
             for (const parameter of this.options.parameters) {
@@ -469,7 +481,8 @@ export class Xslt {
         if (!context.warningsCallback) {
             context.warningsCallback = this.warningsCallback;
         }
-        context.findDecimalFormat = (name) => this.findDecimalFormat(template, name);
+        // The expressions of a text value template belong to the element around it.
+        context.instruction = template.nodeType === DOM_ELEMENT_NODE ? template : template.parentNode;
         if (!this.isXsltElement(template)) {
             // Check if this is an unsupported extension element
             if (
@@ -1598,7 +1611,7 @@ export class Xslt {
         const expandedName = this.expandDecimalFormatName(node, name);
         let settings = formats?.get(expandedName);
         if (!settings && formats && /^[^{]+:/.test(name)) {
-            // Some expressions, such as match patterns, are not evaluated from the element they
+            // Some expressions, such as `test` in `xsl:when`, are not evaluated from the element they
             // are written in, so their prefix may not be found. The local name has to be enough.
             const localName = expandedName.split('}').pop();
             settings = Array.from(formats).reverse().find(([key]) => key.split('}').pop() === localName)?.[1];
@@ -2495,7 +2508,7 @@ export class Xslt {
             sources.set(href, await this.fetchFunction(href));
         }
 
-        const root = this.xmlParser.xmlParse(sources.get(href)).documentElement as XNode | null;
+        const root = this.xmlParser.xmlParse(sources.get(href), href).documentElement as XNode | null;
         if (root && (this.isXsltElement(root, 'stylesheet') || this.isXsltElement(root, 'transform'))) {
             return root;
         }
@@ -2533,6 +2546,7 @@ export class Xslt {
         const stylesheetDocument = this.xmlParser.xmlParse(
             '<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/"/></xsl:stylesheet>'
         );
+        stylesheetDocument.documentUri = literal.ownerDocument.documentUri;
         const stylesheet = stylesheetDocument.documentElement as XNode;
         domSetAttribute(stylesheet, 'version', version);
 
@@ -2680,6 +2694,8 @@ export class Xslt {
                     const tempContext = new ExprContext([packageRoot]);
                     tempContext.documentLoader = this.documentLoader;
                     tempContext.collectionLoader = this.collectionLoader;
+                    tempContext.textLoader = this.textLoader;
+                    tempContext.findDecimalFormat = this.findDecimalFormat.bind(this);
 
                     // We don't need output for package registration, just to process the package definition
                     await this.xsltPackage(tempContext, packageRoot);
@@ -2754,14 +2770,6 @@ export class Xslt {
             // Store in current package
             const key = packageVersion ? `${name}@${packageVersion}` : name;
             this.currentPackage.usedPackages.set(key, usedPkg);
-
-            // The match patterns of accepted templates are evaluated from this package.
-            const formats = this.getStylesheetTree(template)?.decimalFormats;
-            this.getStylesheetTree(usedPackage.root)?.decimalFormats?.forEach((settings, formatName) => {
-                if (formatName && !formats?.has(formatName)) {
-                    formats?.set(formatName, settings);
-                }
-            });
 
             // Process xsl:accept and xsl:override children
             for (const child of template.childNodes) {
@@ -4447,6 +4455,8 @@ export class Xslt {
 
             for (const t of expandedTemplates) {
                 try {
+                    // The prefixes of a pattern are the ones declared around its own template.
+                    contextClone.instruction = t.template;
                     // For initial template selection, evaluate patterns from document root
                     // without axis override to ensure consistent matching for all patterns
                     const isMatch = isItemPattern(t.matchPattern) && context.xsltVersion === '3.0'
@@ -4881,28 +4891,12 @@ export class Xslt {
             }
         }
 
-        // Build the regex with flags
-        let jsFlags = 'g'; // Always use global for analyze-string
-        for (const flag of flagsAttr) {
-            switch (flag) {
-                case 'i':
-                    jsFlags += 'i';
-                    break;
-                case 'm':
-                    jsFlags += 'm';
-                    break;
-                case 's':
-                    jsFlags += 's';
-                    break;
-                // 'x' (extended) would need special handling - skip for now
-            }
-        }
-
         let regex: RegExp;
         try {
-            regex = new RegExp(regexAttr, jsFlags);
+            regex = createRegex(regexAttr, flagsAttr, 'g');
         } catch (e) {
-            throw new Error(`Invalid regular expression in xsl:analyze-string: ${regexAttr}`);
+            const code = e.code === 'FORX0001' ? 'XTDE1145' : 'XTDE1140';
+            throw new XPathDynamicError(code, `Invalid regular expression in xsl:analyze-string: ${e.message}`);
         }
 
         // Process the string, alternating between matches and non-matches
@@ -4928,9 +4922,9 @@ export class Xslt {
 
             lastIndex = matchEnd;
 
-            // Prevent infinite loop on zero-length matches
+            // Prevent infinite loop on zero-length matches, without splitting a surrogate pair
             if (match[0].length === 0) {
-                regex.lastIndex++;
+                regex.lastIndex += inputString.codePointAt(matchEnd) > 0xffff ? 2 : 1;
             }
         }
 
@@ -5106,7 +5100,7 @@ export class Xslt {
     ): any {
         // Create a new context for function execution with its own variable scope
         const functionContext = context.createTemplateScope();
-        functionContext.findDecimalFormat = (name) => this.findDecimalFormat(functionDef, name);
+        functionContext.instruction = functionDef;
 
         // Get xsl:param children to bind arguments
         const params: XNode[] = [];

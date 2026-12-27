@@ -196,6 +196,13 @@ describe('format-number', () => {
             );
         });
 
+        it('finds the prefixes of a text value template around it, not in the element before it', async () => {
+            const formats = '<xsl:decimal-format name="a:f" decimal-separator=","/><xsl:decimal-format name="b:f" decimal-separator="!"/>';
+            const template = `<xsl:template match="/" expand-text="yes"><o><xsl:text xmlns:a="urn:b">-</xsl:text>` +
+                `{format-number(1.5, '0,0', 'a:f')}</o></xsl:template>`;
+            assert.equal(await run(formats + template, {}, '3.0'), '<o>-1,5</o>');
+        });
+
         it('finds a prefix that has another namespace in an imported stylesheet', async () => {
             const imported = `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:a="urn:other" xmlns:fn="urn:fn">
                 <xsl:decimal-format name="a:f" decimal-separator="!"/>

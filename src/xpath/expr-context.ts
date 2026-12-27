@@ -64,12 +64,16 @@ export class ExprContext {
     /** Loader for the collection() function. */
     collectionLoader?: (uri?: string) => XNode[] | null;
 
+    /** Loader for the unparsed-text() and unparsed-text-available() functions. */
+    textLoader?: (uri: string, encoding?: string) => string | null;
+
     /**
-     * The documents and collections already loaded, by URI. The same URI always gives the
-     * same nodes. Shared by the contexts of a transformation.
+     * The documents, collections and texts already loaded, by URI. The same URI always gives
+     * the same result. Shared by the contexts of a transformation.
      */
     loadedDocuments: Map<string, XNode | null>;
     loadedCollections: Map<string | undefined, XNode[]>;
+    loadedTexts: Map<string, { text: string } | { error: string }>;
 
     /**
      * Document loader function for the document(), doc() and doc-available() functions.
@@ -83,6 +87,15 @@ export class ExprContext {
      * stylesheet itself, independently of any documentLoader.
      */
     stylesheetRoot?: XNode;
+
+    /** The location of the main stylesheet, if known. */
+    stylesheetUri?: string;
+
+    /**
+     * The element of the stylesheet being processed, which has the expressions to evaluate.
+     * It gives their static context, such as the base URI.
+     */
+    instruction?: XNode;
 
     /**
      * Unparsed entity URIs for the unparsed-entity-uri() function.
@@ -113,6 +126,15 @@ export class ExprContext {
      */
     idIndexes: WeakMap<XNode, Map<string, XNode>>;
 
+    /** The attributes that refer to each ID, as `idIndexes`, for the idref() function. */
+    idrefIndexes: WeakMap<XNode, Map<string, XNode[]>>;
+
+    /**
+     * The namespaces that each element of the stylesheet has in scope, by prefix. Filled when
+     * needed, and shared by the contexts of a transformation.
+     */
+    declaredNamespaces: WeakMap<XNode, { [prefix: string]: string }>;
+
     /**
      * The context of the global variables, which are the only ones of other templates
      * that a template can use. Not set while the global context itself is created.
@@ -142,10 +164,10 @@ export class ExprContext {
     decimalFormatSettings: XsltDecimalFormatSettings;
 
     /**
-     * Finds an `xsl:decimal-format` as seen from the instruction being processed.
+     * Finds an `xsl:decimal-format` as seen from an instruction of the stylesheet.
      * An empty name is the one of the default format.
      */
-    findDecimalFormat?: (name: string) => XsltDecimalFormatSettings | undefined;
+    findDecimalFormat?: (instruction: XNode, name: string) => XsltDecimalFormatSettings | undefined;
 
     inApplyTemplates: boolean;
     baseTemplateMatched: boolean;
@@ -219,12 +241,18 @@ export class ExprContext {
         this.variables = opt_variables || {};
         this.keys = opt_parent?.keys || {};
         this.idIndexes = opt_parent?.idIndexes ?? new WeakMap();
+        this.idrefIndexes = opt_parent?.idrefIndexes ?? new WeakMap();
+        this.declaredNamespaces = opt_parent?.declaredNamespaces ?? new WeakMap();
         this.knownNamespaces = opt_knownNamespaces || {};
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
+        this.stylesheetUri = opt_parent?.stylesheetUri;
+        this.instruction = opt_parent?.instruction;
         this.documentLoader = opt_parent?.documentLoader;
         this.collectionLoader = opt_parent?.collectionLoader;
+        this.textLoader = opt_parent?.textLoader;
         this.loadedDocuments = opt_parent?.loadedDocuments ?? new Map();
         this.loadedCollections = opt_parent?.loadedCollections ?? new Map();
+        this.loadedTexts = opt_parent?.loadedTexts ?? new Map();
         this.currentDateTime = opt_parent?.currentDateTime ?? new Date();
 
         this.parent = opt_parent || null;

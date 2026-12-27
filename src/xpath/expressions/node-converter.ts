@@ -12,15 +12,61 @@ import { MapValue } from "../values/map-value";
 import { ArrayValue } from "../values/array-value";
 import { FunctionValue } from "../values/function-value";
 import { AtomicValue } from "../values/atomic-value";
-import { isAtomicObject, isXPathTime } from "../lib/src/types";
+import { getAtomicType, isAtomicObject, isXPathTime, XS_NAMESPACE } from "../lib/src/types";
 import { NodeValue } from "../values";
 import { JsonToXmlConverter } from "../lib/src/expressions/json-to-xml-converter";
 import { sortInDocumentOrder } from "../lib/src/expressions/document-order";
 import { xmlValue } from "../../dom";
-import { indexElementsById, XDocumentType } from "../../dom/document-type";
+import { isFunctionAvailable as isLibraryFunctionAvailable } from "../lib/src/expressions/function-call-expression";
+import { resolveUri as resolveUriFunction } from "../lib/src/functions/uri-functions";
+import { indexElementsById, indexReferencesById, XDocumentType } from "../../dom/document-type";
 import { DOM_DOCUMENT_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
 import { XsltDecimalFormatSettings } from "../../xslt/types";
 import { resolveUri } from "../../xslt/uri";
+
+/** A character that XML 1.0 does not allow: a control character, or half of a surrogate pair. */
+const INVALID_XML_CHARACTER =
+    // eslint-disable-next-line no-control-regex
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+const XSLT_NAMESPACE = 'http://www.w3.org/1999/XSL/Transform';
+
+/** The XSLT elements that `element-available()` knows. */
+const SUPPORTED_ELEMENTS = [
+    'accept', 'analyze-string', 'apply-imports', 'apply-templates', 'attribute', 'attribute-set', 'call-template',
+    'catch', 'choose', 'comment', 'copy', 'copy-of', 'decimal-format', 'element', 'evaluate', 'expose', 'fallback',
+    'for-each', 'for-each-group', 'function', 'if', 'import', 'include', 'iterate', 'key', 'matching-substring',
+    'message', 'mode', 'namespace', 'namespace-alias', 'next-iteration', 'next-match', 'non-matching-substring',
+    'number', 'on-completion', 'on-empty', 'on-non-empty', 'otherwise', 'output', 'override', 'package', 'param',
+    'perform-sort', 'preserve-space', 'processing-instruction', 'result-document', 'sequence', 'sort',
+    'strip-space', 'stylesheet', 'template', 'text', 'transform', 'try', 'use-package', 'value-of', 'variable',
+    'when', 'with-param'
+];
+
+/** The number of arguments, minimum and maximum, of the functions that `NodeConverter` defines. */
+const XSLT_FUNCTION_ARITIES: { [name: string]: [number, number] } = {
+    key: [2, 3],
+    id: [1, 2],
+    idref: [1, 2],
+    current: [0, 0],
+    'format-number': [2, 3],
+    'xml-to-json': [1, 2],
+    'json-to-xml': [1, 2],
+    'system-property': [1, 1],
+    'element-available': [1, 1],
+    'function-available': [1, 2],
+    'type-available': [1, 1],
+    document: [1, 2],
+    doc: [1, 1],
+    'doc-available': [1, 1],
+    collection: [0, 1],
+    'unparsed-text': [1, 2],
+    'unparsed-text-available': [1, 2],
+    'static-base-uri': [0, 0],
+    'resolve-uri': [1, 2],
+    'unparsed-entity-uri': [1, 1]
+};
+const XSLT_30_FUNCTIONS = ['xml-to-json', 'json-to-xml'];
 
 /**
  * Handles conversion between ExprContext and XPathContext.
@@ -74,7 +120,7 @@ export class NodeConverter {
             nodeList,
             variables: this.convertVariables(exprContext),
             functions: this.createCustomFunctions(exprContext),
-            namespaces: exprContext.knownNamespaces,
+            namespaces: this.getNamespaces(exprContext),
             xsltVersion: exprContext.xsltVersion,
             currentDateTime: exprContext.currentDateTime,
             extensions: Object.keys(extensions).length > 0 ? extensions : undefined
@@ -325,6 +371,27 @@ export class NodeConverter {
             return sortInDocumentOrder(Array.from(found)).map((n: XNode) => this.adaptXNode(n));
         };
 
+        // idref() function (XPath 2.0)
+        // Signature: idref(context, ids, node?)
+        functions.idref = (context: XPathContext, ids: any, node?: any) => {
+            const root = this.rootOf(node === undefined ? context.node : Array.isArray(node) ? node[0] : node);
+            if (!root) {
+                return [];
+            }
+
+            let index = exprContext.idrefIndexes.get(root);
+            if (!index) {
+                index = indexReferencesById(root);
+                exprContext.idrefIndexes.set(root, index);
+            }
+
+            const found = new Set<XNode>();
+            for (const id of Array.isArray(ids) ? ids : [ids]) {
+                index.get(this.toXPathString(id))?.forEach((attribute) => found.add(attribute));
+            }
+            return sortInDocumentOrder(Array.from(found)).map((n: XNode) => this.adaptXNode(n));
+        };
+
         // current() function - XSLT specific
         // Signature: current(context)
         functions.current = (_context: XPathContext) => {
@@ -335,7 +402,7 @@ export class NodeConverter {
         // format-number() function - XSLT specific
         // Signature: format-number(context, number, format, decimalFormatName?)
         functions['format-number'] = (_context: XPathContext, number: any, format: any, decimalFormatName?: any) => {
-            const settings = exprContext.findDecimalFormat?.(this.toXPathString(decimalFormatName))
+            const settings = exprContext.findDecimalFormat?.(exprContext.instruction, this.toXPathString(decimalFormatName))
                 ?? exprContext.decimalFormatSettings;
             return this.formatXsltNumberPicture(
                 this.toXPathNumber(number, exprContext.xsltVersion),
@@ -419,83 +486,17 @@ export class NodeConverter {
         // element-available() function - XSLT specific (Section 15)
         // Signature: element-available(context, elementName)
         functions['element-available'] = (_context: XPathContext, elementName: any) => {
-            const name = String(elementName);
-
-            // Supported XSLT 1.0 elements, and some of the later ones
-            const xsltElements = [
-                'xsl:apply-imports',
-                'xsl:apply-templates',
-                'xsl:attribute',
-                'xsl:attribute-set',
-                'xsl:call-template',
-                'xsl:choose',
-                'xsl:comment',
-                'xsl:copy',
-                'xsl:copy-of',
-                'xsl:decimal-format',
-                'xsl:element',
-                'xsl:fallback',
-                'xsl:for-each',
-                'xsl:if',
-                'xsl:import',
-                'xsl:include',
-                'xsl:key',
-                'xsl:message',
-                'xsl:namespace-alias',
-                'xsl:next-match',
-                'xsl:number',
-                'xsl:otherwise',
-                'xsl:output',
-                'xsl:param',
-                'xsl:preserve-space',
-                'xsl:processing-instruction',
-                'xsl:sort',
-                'xsl:strip-space',
-                'xsl:stylesheet',
-                'xsl:template',
-                'xsl:text',
-                'xsl:transform',
-                'xsl:value-of',
-                'xsl:variable',
-                'xsl:when',
-                'xsl:with-param'
-            ];
-
-            // Handle with or without prefix
-            const normalizedName = name.startsWith('xsl:') ? name : `xsl:${name}`;
-            return xsltElements.indexOf(normalizedName) >= 0 || xsltElements.indexOf(name) >= 0;
+            const [namespace, localName] = this.resolveName(this.toXPathString(elementName).trim(), exprContext) ?? [];
+            return namespace === XSLT_NAMESPACE && SUPPORTED_ELEMENTS.includes(localName);
         };
 
-        // function-available() function - XSLT specific (Section 15)
-        // Signature: function-available(context, functionName)
-        functions['function-available'] = (_context: XPathContext, functionName: any) => {
-            const name = String(functionName);
-
-            // Core XPath 1.0 functions
-            const xpathCoreFunctions = [
-                'boolean', 'ceiling', 'concat', 'contains', 'count',
-                'false', 'floor', 'id', 'lang', 'last', 'local-name',
-                'name', 'namespace-uri', 'normalize-space', 'not', 'number',
-                'position', 'round', 'starts-with', 'string', 'string-length',
-                'substring', 'substring-after', 'substring-before', 'sum',
-                'translate', 'true'
-            ];
-
-            // XSLT 1.0 additional functions
-            const xsltFunctions = [
-                'current', 'document', 'element-available', 'format-number',
-                'function-available', 'generate-id', 'key', 'system-property',
-                'unparsed-entity-uri'
-            ];
-
-            // Additional functions supported by this processor
-            const additionalFunctions = [
-                'matches', 'ends-with', 'xml-to-json', 'json-to-xml'
-            ];
-
-            const allFunctions = [...xpathCoreFunctions, ...xsltFunctions, ...additionalFunctions];
-            return allFunctions.indexOf(name) >= 0;
-        };
+        // function-available() function - XSLT specific (Section 15). The arity is from XSLT 2.0.
+        // Signature: function-available(context, functionName, arity?)
+        functions['function-available'] = (_context: XPathContext, functionName: any, arity?: any) => this.isFunctionAvailable(
+            this.toXPathString(functionName).trim(),
+            arity === undefined ? undefined : this.toXPathNumber(arity, '2.0'),
+            exprContext
+        );
 
         // document() function - XSLT specific (Section 12.1)
         // Signature: document(context, uriOrNodeSet, baseNode?)
@@ -537,6 +538,38 @@ export class NodeConverter {
             exprContext.loadedCollections.set(location, loaded);
             return loaded.map((node) => this.adaptXNode(node));
         };
+
+        // unparsed-text() and unparsed-text-available() functions (XSLT 2.0)
+        // Signature: unparsed-text(context, uri, encoding?)
+        functions['unparsed-text'] = (_context: XPathContext, uri: any, encoding?: any) => {
+            if (Array.isArray(uri) && uri.length === 0) {
+                return [];
+            }
+            const loaded = this.loadText(uri, encoding, exprContext);
+            if ('error' in loaded) {
+                throw new XPathDynamicError('FOUT1170', `unparsed-text(): ${loaded.error}`);
+            }
+            return loaded.text;
+        };
+        functions['unparsed-text-available'] = (_context: XPathContext, uri: any, encoding?: any) => {
+            const isEmpty = Array.isArray(uri) && uri.length === 0;
+            return !isEmpty && 'text' in this.loadText(uri, encoding, exprContext);
+        };
+
+        // static-base-uri() function, and resolve-uri(), which uses the same URI (XPath 2.0)
+        functions['static-base-uri'] = () => this.getStaticBaseUri(exprContext) ?? [];
+        functions['resolve-uri'] = (context: XPathContext, relative: any, base?: any) => resolveUriFunction(
+            relative,
+            base ?? this.getStaticBaseUri(exprContext),
+            context
+        );
+
+        // type-available() function - XSLT specific (XSLT 2.0 Section 18.1.4)
+        // Signature: type-available(context, typeName)
+        functions['type-available'] = (_context: XPathContext, typeName: any) => this.isTypeAvailable(
+            this.toXPathString(typeName).trim(),
+            exprContext
+        );
 
         // unparsed-entity-uri() function - XSLT specific (Section 12.4)
         // Signature: unparsed-entity-uri(context, entityName)
@@ -617,6 +650,170 @@ export class NodeConverter {
             exprContext.loadedDocuments.set(uri, document);
         }
         return document ? this.adaptXNode(document) : null;
+    }
+
+    /**
+     * Loads a text with the `textLoader`, only once for each URI and encoding.
+     * @param uri The URI, relative to the static base URI.
+     * @param encoding The encoding, if it was given.
+     * @param exprContext The expression context.
+     * @returns The text, or the reason why it is not available.
+     */
+    private loadText(uri: any, encoding: any, exprContext: ExprContext): { text: string } | { error: string } {
+        const location = resolveUri(this.toXPathString(uri), this.getStaticBaseUri(exprContext));
+        const encodingName = this.toXPathString(encoding ?? []) || undefined;
+        const key = `${encodingName ?? ''} ${location}`;
+
+        let loaded = exprContext.loadedTexts.get(key);
+        if (!loaded) {
+            loaded = this.readText(location, encodingName, exprContext);
+            exprContext.loadedTexts.set(key, loaded);
+        }
+        return loaded;
+    }
+
+    private readText(
+        location: string,
+        encoding: string | undefined,
+        exprContext: ExprContext
+    ): { text: string } | { error: string } {
+        if (location.includes('#')) {
+            return { error: `"${location}" has a fragment identifier` };
+        }
+
+        let text: string | null | undefined;
+        try {
+            text = exprContext.textLoader?.(location, encoding);
+        } catch (e) {
+            return { error: `"${location}" failed to load: ${e instanceof Error ? e.message : e}` };
+        }
+        if (typeof text !== 'string') {
+            return { error: `"${location}" is not available` };
+        }
+        if (INVALID_XML_CHARACTER.test(text)) {
+            return { error: `"${location}" has characters that XML does not allow` };
+        }
+        // The byte order mark is not part of the text
+        return { text: text.replace(/^\uFEFF/, '') };
+    }
+
+    /**
+     * The base URI of the expressions of the current instruction: the location of its
+     * stylesheet module, changed by the `xml:base` attributes around it.
+     */
+    private getStaticBaseUri(exprContext: ExprContext): string | undefined {
+        const instruction = exprContext.instruction;
+        const root = this.rootOf(instruction) as (XNode & { documentUri?: string | null }) | null;
+        const isMain = !root || root === exprContext.stylesheetRoot;
+        let uri = (isMain ? exprContext.stylesheetUri : undefined) ?? root?.documentUri ?? undefined;
+
+        const bases: string[] = [];
+        for (let node = instruction; node?.nodeType === DOM_ELEMENT_NODE; node = node.parentNode) {
+            const base = node.getAttributeValue('xml:base');
+            if (base) {
+                bases.unshift(base);
+            }
+        }
+        for (const base of bases) {
+            uri = resolveUri(base, uri);
+        }
+        return uri;
+    }
+
+    /** Whether there is a schema type with a name, as in `xs:integer`, for expressions to use. */
+    private isTypeAvailable(name: string, exprContext: ExprContext): boolean {
+        const resolved = this.resolveName(name, exprContext);
+        if (!resolved) {
+            throw new XPathDynamicError(
+                'XTDE1428',
+                `type-available(): "${name}" is not a valid name, or its prefix is not declared`
+            );
+        }
+
+        const [namespace, localName] = resolved;
+        return namespace === XS_NAMESPACE &&
+            (getAtomicType(localName) !== undefined || ['anyType', 'anySimpleType', 'untyped'].includes(localName));
+    }
+
+    /** Whether expressions can call a function, with a number of arguments if it is given. */
+    private isFunctionAvailable(name: string, arity: number | undefined, exprContext: ExprContext): boolean {
+        const localName = name.replace(/^fn:/, '');
+        if (Object.prototype.hasOwnProperty.call(XSLT_FUNCTION_ARITIES, localName)) {
+            const [minimum, maximum] = XSLT_FUNCTION_ARITIES[localName];
+            const isSupported = exprContext.xsltVersion === '3.0' || !XSLT_30_FUNCTIONS.includes(localName);
+            return isSupported && (arity === undefined || (arity >= minimum && arity <= maximum));
+        }
+
+        for (let context: ExprContext | undefined = exprContext; context; context = context.parent) {
+            if (context.userDefinedFunctions) {
+                const keys = Array.from(context.userDefinedFunctions.keys());
+                if (keys.some((key) => (arity === undefined ? key.replace(/#\d+$/, '') === name : key === `${name}#${arity}`))) {
+                    return true;
+                }
+                break;
+            }
+        }
+        return isLibraryFunctionAvailable(name, arity);
+    }
+
+    /**
+     * The namespaces that expressions can use, by prefix: the ones declared around the current
+     * instruction and, if they have other prefixes, the ones of the stylesheet modules.
+     */
+    private getNamespaces(exprContext: ExprContext): { [prefix: string]: string } {
+        return { ...exprContext.knownNamespaces, ...this.getDeclaredNamespaces(exprContext.instruction, exprContext) };
+    }
+
+    /** The namespaces declared in an element of the stylesheet and around it, by prefix. */
+    private getDeclaredNamespaces(element: XNode | null, exprContext: ExprContext): { [prefix: string]: string } {
+        if (element?.nodeType !== DOM_ELEMENT_NODE) {
+            return {};
+        }
+
+        let namespaces = exprContext.declaredNamespaces.get(element);
+        if (!namespaces) {
+            namespaces = this.getDeclaredNamespaces(element.parentNode, exprContext);
+            const declarations = element.childNodes.filter(
+                (node) => node.nodeType === DOM_ATTRIBUTE_NODE && node.nodeName.startsWith('xmlns:')
+            );
+            if (declarations.length > 0) {
+                namespaces = { ...namespaces };
+                for (const declaration of declarations) {
+                    namespaces[declaration.nodeName.slice('xmlns:'.length)] = declaration.nodeValue;
+                }
+            }
+            exprContext.declaredNamespaces.set(element, namespaces);
+        }
+        return namespaces;
+    }
+
+    /**
+     * Resolves the prefix of a name in a string, such as `xs:integer` or `Q{uri}name`, by the
+     * namespaces declared around the current instruction.
+     * @returns The namespace and the local name, or null if the name is not valid or its prefix
+     * is not declared. Without a prefix, it is in the default namespace.
+     */
+    private resolveName(name: string, exprContext: ExprContext): [string, string] | null {
+        const match = /^(?:Q\{([^{}]*)\}|([^\s:{}]+):)?([^\s:{}]+)$/.exec(name);
+        if (!match) {
+            return null;
+        }
+
+        const [, uri, prefix, localName] = match;
+        if (uri !== undefined) {
+            return [uri.trim(), localName];
+        }
+        if (!prefix) {
+            for (let node = exprContext.instruction; node?.nodeType === DOM_ELEMENT_NODE; node = node.parentNode) {
+                const declaration = node.getAttributeValue('xmlns');
+                if (typeof declaration === 'string') {
+                    return [declaration.trim(), localName];
+                }
+            }
+            return ['', localName];
+        }
+        const namespace = this.getNamespaces(exprContext)[prefix];
+        return namespace ? [namespace.trim(), localName] : null;
     }
 
     /** The root of the tree of a node: a document, or a result tree fragment. */

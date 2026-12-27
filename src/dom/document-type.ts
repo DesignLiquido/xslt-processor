@@ -17,6 +17,8 @@ export interface XDocumentType {
     internalSubset: string;
     /** The name of the attribute of type ID of each element, by element name. */
     idAttributes: Map<string, string>;
+    /** The names of the attributes of type IDREF or IDREFS of each element, by element name. */
+    idrefAttributes: Map<string, Set<string>>;
     /** The system identifier of each unparsed entity, by entity name. */
     unparsedEntities: Map<string, string>;
     /** The replacement text of each internal entity, by entity name. */
@@ -107,6 +109,7 @@ export function createDocumentType(
     internalSubset: string = ''
 ): XDocumentType {
     const idAttributes = new Map<string, string>();
+    const idrefAttributes = new Map<string, Set<string>>();
     const unparsedEntities = new Map<string, string>();
     const entities = new Map<string, string>();
     const attributeDeclarations = new Map<string, Map<string, { type: string; value?: string }>>();
@@ -125,6 +128,9 @@ export function createDocumentType(
                 }
                 if (!declarations.has(attributeName)) {
                     declarations.set(attributeName, { type, value });
+                    if (type === 'IDREF' || type === 'IDREFS') {
+                        idrefAttributes.set(elementName, (idrefAttributes.get(elementName) ?? new Set()).add(attributeName));
+                    }
                 }
             }
         } else if (keyword === 'ENTITY') {
@@ -156,7 +162,17 @@ export function createDocumentType(
         }
     });
 
-    return { name, publicId, systemId, internalSubset, idAttributes, unparsedEntities, entities, attributeDefaults };
+    return {
+        name,
+        publicId,
+        systemId,
+        internalSubset,
+        idAttributes,
+        idrefAttributes,
+        unparsedEntities,
+        entities,
+        attributeDefaults
+    };
 }
 
 /**
@@ -281,6 +297,40 @@ export function indexElementsById(root: XNode): Map<string, XNode> {
                 const id = String(child.nodeValue).trim();
                 if (!index.has(id)) {
                     index.set(id, node);
+                }
+            }
+        }
+    }
+
+    return index;
+}
+
+/**
+ * Finds the attributes that refer to IDs, for the `idref()` function. They are the ones that
+ * the internal DTD subset declares as IDREF or IDREFS.
+ * @param root The root of the tree.
+ * @returns The attributes, by each ID they refer to.
+ */
+export function indexReferencesById(root: XNode): Map<string, XNode[]> {
+    const doctype = (root as { doctype?: XDocumentType | null }).doctype;
+    const index = new Map<string, XNode[]>();
+    if (!doctype || doctype.idrefAttributes.size === 0) {
+        return index;
+    }
+
+    const pending: XNode[] = [root];
+    while (pending.length > 0) {
+        const node = pending.pop()!;
+        const names = doctype.idrefAttributes.get(node.nodeName);
+        for (const child of node.childNodes) {
+            if (child.nodeType === DOM_ELEMENT_NODE) {
+                pending.push(child);
+            } else if (child.nodeType === DOM_ATTRIBUTE_NODE && names?.has(child.nodeName)) {
+                for (const id of String(child.nodeValue).split(/[\t\n\r ]+/)) {
+                    if (!index.has(id)) {
+                        index.set(id, []);
+                    }
+                    index.get(id)!.push(child);
                 }
             }
         }

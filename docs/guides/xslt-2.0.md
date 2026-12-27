@@ -112,7 +112,7 @@ Process a string using regular expressions, with separate handling for matching 
 |-----------|----------|-------------|
 | `select` | Yes | String to analyze |
 | `regex` | Yes | Regular expression pattern |
-| `flags` | No | Regex flags (s, m, i, x) |
+| `flags` | No | Regex flags (s, m, i, x, q) |
 
 **Context Functions**:
 - `regex-group(n)` - Returns the nth captured group (0 = full match, 1+ = capture groups)
@@ -363,6 +363,7 @@ All date/time component extraction and timezone functions are implemented:
 | `current-dateTime()` | Current date and time |
 | `current-date()` | Current date |
 | `current-time()` | Current time |
+| `dateTime($date, $time)` | Join a date and a time |
 | `year-from-dateTime()` | Extract year component |
 | `month-from-dateTime()` | Extract month component |
 | `day-from-dateTime()` | Extract day component |
@@ -443,10 +444,18 @@ All date/time component extraction and timezone functions are implemented:
 | `string-to-codepoints($arg)` | Unicode code points of a string |
 | `compare($a, $b, $collation?)` | -1, 0 or 1 |
 | `normalize-unicode($arg, $form?)` | Unicode normalization: `NFC` by default, `NFD`, `NFKC` or `NFKD` |
+| `codepoint-equal($a, $b)` | Whether two strings have the same code points |
+| `default-collation()` | URI of the default collation, which is always the codepoint one |
 | `deep-equal($a, $b)` | Whether two sequences have the same content |
 | `doc($uri)` | Document given by the `documentLoader` option. It is an error if there is none |
 | `doc-available($uri)` | Whether `doc()` can give the document |
 | `collection($uri?)` | Nodes given by the `collectionLoader` option |
+| `unparsed-text($uri, $encoding?)` | Text given by the `textLoader` option. It is an error if there is none |
+| `unparsed-text-available($uri, $encoding?)` | Whether `unparsed-text()` can give the text |
+| `static-base-uri()` | Location of the stylesheet module, if `stylesheetUri` is given, with the changes made by `xml:base` |
+| `idref($ids, $node?)` | Attributes that refer to an ID. The internal DTD subset must declare them as `IDREF` or `IDREFS` |
+| `type-available($name)` | Whether a schema type, such as `xs:integer`, can be used |
+| `trace($value, $label?)` | Writes a value to the console, and returns it |
 | `error($code?, $description?, $object?)` | Stops the transformation, unless `xsl:catch` handles the error |
 
 ### Cardinality Functions ✅
@@ -461,6 +470,26 @@ All date/time component extraction and timezone functions are implemented:
 ---
 
 ## Regular Expression Functions
+
+### Regular Expression Syntax ✅
+
+`matches()`, `replace()`, `tokenize()` and `xsl:analyze-string` use the [XPath syntax](https://www.w3.org/TR/xpath-functions-31/#regex-syntax). Differences from JavaScript:
+
+- `\i` and `\c` match the first and the other characters of an XML name. `\I` and `\C` match the characters that are not one.
+- `[a-z-[aeiou]]` matches the characters of the first set that are not in the second.
+- `\p{L}` matches a Unicode category, and `\p{IsGreek}` a Unicode block.
+- `\d` and `\w` match digits and letters of all scripts. `\w` doesn't match punctuation, such as `_`.
+- `$` in a replacement is written as `\$`, and `\` as `\\`.
+
+These flags can be given together, as in `matches($text, 'a.b', 'si')`:
+
+| Flag | Description |
+|------|-------------|
+| `i` | Ignore case |
+| `m` | `^` and `$` match the start and the end of each line |
+| `s` | `.` matches line endings too |
+| `x` | Ignore whitespace in the expression |
+| `q` | The expression is plain text, without special characters |
 
 ### matches() ✅
 

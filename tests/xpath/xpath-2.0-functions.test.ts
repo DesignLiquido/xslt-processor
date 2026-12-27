@@ -189,3 +189,289 @@ describe.each(['2.0', '3.0'])('string, sequence and document functions in XSLT %
         await expect(run('collection()')).rejects.toThrow('FODC0002');
     });
 });
+
+describe('dateTime()', () => {
+    it.each([
+        ["dateTime(xs:date('2024-02-29'), xs:time('10:20:30.5'))", '2024-02-29T10:20:30.5'],
+        // The time zone may come from any of them.
+        ["dateTime(xs:date('2024-02-29Z'), xs:time('10:20:30'))", '2024-02-29T10:20:30Z'],
+        ["dateTime(xs:date('2024-02-29'), xs:time('10:20:30-05:00'))", '2024-02-29T10:20:30-05:00'],
+        ['dateTime(@d, @t)', '2024-05-06T23:15:05.5-05:00'],
+        ["count(dateTime((), xs:time('10:20:30')))", '0'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluate(expression)).toBe(`[${expected}]`);
+    });
+
+    it('fails with two time zones', async () => {
+        await expect(evaluate("dateTime(xs:date('2024-02-29Z'), xs:time('10:20:30+01:00'))")).rejects.toThrow('FORG0008');
+    });
+});
+
+describe('idref()', () => {
+    const document = `<!DOCTYPE r [<!ATTLIST i id ID #IMPLIED to IDREFS #IMPLIED one IDREF #IMPLIED>]>
+        <r><i id="a" to="b c"/><i id="b" one="a"/><i id="c" to="a b"/><j to="a"/></r>`;
+
+    it.each([
+        // `to` is not declared in `j`.
+        ["idref('a')/../@id", 'b c'],
+        ["idref('a')/name()", 'one to'],
+        ["idref(('b', 'c'))/../@id", 'a c'],
+        ["count(idref('z'))", '0'],
+        ["count(id('a')/idref(@id))", '2'],
+        ["count(idref('a', /r/j))", '2'],
+    ])('%s is "%s"', async (expression, expected) => {
+        const xmlParser = new XmlParser();
+        const result = await new Xslt().xsltProcess(
+            xmlParser.xmlParse(document),
+            xmlParser.xmlParse(
+                '<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:template match="/">' +
+                `[<xsl:value-of select="${expression}"/>]</xsl:template></xsl:stylesheet>`
+            )
+        );
+        expect(result).toBe(`[${expected}]`);
+    });
+});
+
+describe('type-available()', () => {
+    it.each([
+        ["type-available('xs:integer')", 'true'],
+        ["type-available('xs:anyType')", 'true'],
+        ["type-available('Q{http://www.w3.org/2001/XMLSchema}date')", 'true'],
+        ["type-available('xs:nope')", 'false'],
+        ["type-available('integer')", 'false'],
+        ["type-available('f:integer')", 'false'],
+    ])('%s is %s', async (expression, expected) => {
+        expect(await evaluate(expression)).toBe(`[${expected}]`);
+    });
+
+    it('uses the prefixes declared around it', async () => {
+        const content = '<a xmlns:z="http://www.w3.org/2001/XMLSchema"><xsl:value-of select="type-available(\'z:int\')"/></a>';
+        expect(await transform(content)).toContain('true');
+    });
+
+    it('fails with a name that is not valid', async () => {
+        await expect(evaluate("type-available('a b')")).rejects.toThrow('XTDE1428');
+        await expect(evaluate("type-available('z:int')")).rejects.toThrow('XTDE1428');
+    });
+});
+
+describe('unparsed-text(), static-base-uri() and resolve-uri()', () => {
+    const base = 'http://example.com/s';
+    const texts: { [uri: string]: string } = {
+        [`${base}/a.txt`]: '\uFEFFmain',
+        [`${base}/sub/a.txt`]: 'sub',
+        [`${base}/lib/a.txt`]: 'lib',
+        [`${base}/invalid.txt`]: 'a\u0001',
+        [`${base}/emoji.txt`]: '\u{1F600}',
+        'a.txt': 'unresolved'
+    };
+    const loadText = (uri: string) => {
+        if (uri.endsWith('broken.txt')) {
+            throw new Error('Connection lost');
+        }
+        return texts[uri] ?? null;
+    };
+    const stylesheet = (content: string) =>
+        `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f">${content}</xsl:stylesheet>`;
+    const run = async (content: string, options = {}, imported = '') => {
+        const xmlParser = new XmlParser();
+        return new Xslt({
+            stylesheetUri: `${base}/main.xsl`,
+            textLoader: loadText,
+            fetchFunction: async () => stylesheet(imported),
+            ...options
+        }).xsltProcess(
+            xmlParser.xmlParse('<r/>'),
+            xmlParser.xmlParse(stylesheet(
+                `${imported ? '<xsl:import href="lib/i.xsl"/>' : ''}<xsl:output method="text"/>` +
+                `<xsl:template match="/">${content}</xsl:template>`
+            ))
+        );
+    };
+    const valueOf = (expression: string, options = {}) => run(`<xsl:value-of select="${expression}"/>`, options);
+
+    it.each([
+        ["unparsed-text('a.txt')", 'main'],
+        ["string-length(unparsed-text('a.txt'))", '4'],
+        [`unparsed-text('${base}/sub/a.txt', 'utf-8')`, 'sub'],
+        ["unparsed-text('emoji.txt')", '\u{1F600}'],
+        ['count(unparsed-text(()))', '0'],
+        ["unparsed-text-available('a.txt'), unparsed-text-available(())", 'true false'],
+        ["unparsed-text-available('no.txt'), unparsed-text-available('broken.txt')", 'false false'],
+        ["unparsed-text-available('invalid.txt'), unparsed-text-available('a.txt#x')", 'false false'],
+        ['static-base-uri()', `${base}/main.xsl`],
+        ["resolve-uri('sub/a.txt')", `${base}/sub/a.txt`],
+        ["resolve-uri('a.txt', 'http://example.org/')", 'http://example.org/a.txt'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await valueOf(expression)).toBe(expected);
+    });
+
+    it.each([
+        ['no.txt', 'is not available'],
+        ['broken.txt', 'Connection lost'],
+        ['invalid.txt', 'characters that XML does not allow'],
+        ['a.txt#x', 'fragment identifier'],
+    ])('unparsed-text() fails with %s', async (uri, message) => {
+        await expect(valueOf(`unparsed-text('${uri}')`)).rejects.toThrow('FOUT1170');
+        await expect(valueOf(`unparsed-text('${uri}')`)).rejects.toThrow(message);
+    });
+
+    it('gives the URI as it is written if the location of the stylesheet is not known', async () => {
+        const options = { stylesheetUri: undefined };
+        expect(await valueOf("unparsed-text('a.txt'), count(static-base-uri())", options)).toBe('unresolved 0');
+    });
+
+    it('is not available without a loader', async () => {
+        expect(await valueOf("unparsed-text-available('a.txt')", { textLoader: undefined })).toBe('false');
+    });
+
+    it('loads each text once for each encoding', async () => {
+        const textLoader = jest.fn(loadText);
+        await valueOf(
+            "unparsed-text-available('a.txt'), unparsed-text('a.txt'), unparsed-text('a.txt', 'latin1')",
+            { textLoader }
+        );
+        expect(textLoader.mock.calls).toEqual([[`${base}/a.txt`, undefined], [`${base}/a.txt`, 'latin1']]);
+    });
+
+    it('resolve URIs against xml:base', async () => {
+        const read = '<xsl:value-of select="unparsed-text(\'a.txt\')"/>';
+        expect(await run(`<a xml:base="sub/">${read}</a>-${read}`)).toBe('sub-main');
+    });
+
+    it('resolve URIs against the module that has the expression', async () => {
+        const content = '<xsl:call-template name="t"/>-<xsl:value-of select="f:f()"/>-<xsl:value-of select="$v"/>-' +
+            '<xsl:value-of select="unparsed-text(\'a.txt\')"/>';
+        const imported = '<xsl:variable name="v" select="static-base-uri()"/>' +
+            '<xsl:function name="f:f"><xsl:sequence select="unparsed-text(\'a.txt\')"/></xsl:function>' +
+            '<xsl:template name="t"><xsl:value-of select="unparsed-text(\'a.txt\')"/></xsl:template>';
+        expect(await run(content, {}, imported)).toBe(`lib-lib-${base}/lib/i.xsl-main`);
+    });
+});
+
+describe.each(['2.0', '3.0'])('Regular expressions in XSLT %s', (version) => {
+    it.each([
+        ["matches('ABC', 'b', 'i')", 'true'],
+        ["matches('a-1.b', '^\\i\\c*$')", 'true'],
+        ["matches('1a', '^\\i\\c*$')", 'false'],
+        ["replace('a1b22', '[\\p{Nd}-[2]]', '#')", 'a#b22'],
+        ["replace('2024-05-06', '(\\d+)-(\\d+)-(\\d+)', '$3/$2/$1')", '06/05/2024'],
+        ["count(tokenize(',a,,b', ','))", '4'],
+        ["string-join(tokenize(' a  b '), '|')", 'a|b'],
+        ["replace(d[1], '-', '')", '20240131'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluate(expression, version)).toBe(`[${expected}]`);
+    });
+
+    it('fail with the code of the error', async () => {
+        await expect(evaluate("matches('a', '(')", version)).rejects.toThrow('FORX0002');
+        await expect(evaluate("matches('a', 'a', 'z')", version)).rejects.toThrow('FORX0001');
+    });
+});
+
+describe('element-available()', () => {
+    it.each([
+        ['xsl:for-each-group', 'true'],
+        ['xsl:try', 'true'],
+        ['xsl:template', 'true'],
+        ['xsl:assert', 'false'],
+        ['f:if', 'false'],
+        ['if', 'false'],
+        ['z:if', 'false'],
+        ['Q{http://www.w3.org/1999/XSL/Transform}if', 'true'],
+    ])('%s is %s', async (name, expected) => {
+        expect(await evaluate(`element-available('${name}')`)).toBe(`[${expected}]`);
+    });
+
+    it('uses the namespaces declared around it', async () => {
+        const uri = 'http://www.w3.org/1999/XSL/Transform';
+        expect(await transform(
+            `<a xmlns:t="${uri}"><xsl:value-of select="element-available('t:if')"/></a>`
+        )).toContain('true');
+        expect(await transform(
+            `<a xmlns="${uri}x" xmlns:xsl="${uri}"><xsl:value-of select="element-available('if')"/></a>`
+        )).toContain('false');
+    });
+});
+
+describe('function-available()', () => {
+    const declarations = '<xsl:function name="f:one"><xsl:param name="a"/><xsl:sequence select="$a"/></xsl:function>';
+    const isAvailable = (args: string, version = '2.0') =>
+        transform(`<xsl:value-of select="function-available(${args})"/>`, version, declarations);
+
+    it.each([
+        ["'matches'", 'true'],
+        ["'fn:matches', 3", 'true'],
+        ["'matches', 4", 'false'],
+        ["'substring-before'", 'true'],
+        ["'current-group'", 'true'],
+        ["'unparsed-text', 2", 'true'],
+        ["'key', 1", 'false'],
+        ["'xs:date', 1", 'true'],
+        ["'f:one'", 'true'],
+        ["'f:one', 1", 'true'],
+        ["'f:one', 2", 'false'],
+        ["'f:two'", 'false'],
+        ["'nope'", 'false'],
+    ])('%s is %s', async (args, expected) => {
+        expect(await isAvailable(args)).toBe(expected);
+    });
+
+    it('depends on the version for the functions of XSLT 3.0', async () => {
+        expect(await isAvailable("'xml-to-json'", '2.0')).toBe('false');
+        expect(await isAvailable("'xml-to-json'", '3.0')).toBe('true');
+    });
+});
+
+describe('QNames and namespaces in scope', () => {
+    const source = '<p:r xmlns:p="urn:p" xmlns="urn:d"><p:e at="p:v"/><q xmlns:p="urn:p2"/></p:r>';
+    const stylesheet = (declarations: string, namespaces = 'xmlns:a="urn:p"') =>
+        `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema" ${namespaces}>` +
+        `${declarations}</xsl:stylesheet>`;
+    const run = async (main: string, imported = '') => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ fetchFunction: async () => imported }).xsltProcess(
+            xmlParser.xmlParse(source),
+            xmlParser.xmlParse(stylesheet(main))
+        );
+    };
+    const inTemplate = (content: string) =>
+        run(`<xsl:output method="text"/><xsl:template match="/">${content}</xsl:template>`);
+    const valueOf = (expression: string) => `<xsl:value-of select="${expression}"/>`;
+
+    it.each([
+        ["QName('urn:p', 'b:x') eq xs:QName('a:x')", 'true'],
+        ["resolve-QName(/a:r/a:e/@at, /a:r/a:e) eq xs:QName('a:v')", 'true'],
+        ["namespace-uri-from-QName(resolve-QName('p:x', /a:r/*[2]))", 'urn:p2'],
+        ["namespace-uri-from-QName(resolve-QName('x', /a:r/a:e))", 'urn:d'],
+        ["node-name(/*) eq xs:QName('a:r')", 'true'],
+        ['node-name(/*)', 'p:r'],
+        ['in-scope-prefixes(/a:r/a:e)', 'xml p '],
+        ["'z:x' castable as xs:QName", 'false'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await inTemplate(valueOf(expression))).toBe(expected);
+    });
+
+    it('an unknown prefix is an error', async () => {
+        await expect(inTemplate(valueOf("xs:QName('z:x')"))).rejects.toThrow('FONS0004');
+    });
+
+    it('expressions use the prefixes declared around them', async () => {
+        const content =
+            `<o xmlns:n="urn:p">${valueOf("xs:QName('n:x') eq xs:QName('a:x')")},${valueOf('count(/n:r/n:e)')}</o>,` +
+            `<i xmlns:a="urn:z">${valueOf('count(/a:r)')}</i>,${valueOf('count(/a:r)')}`;
+        expect(await inTemplate(content)).toBe('true,1,0,1');
+    });
+
+    it('each module uses its own prefixes, also in patterns', async () => {
+        const main = '<xsl:import href="b.xsl"/><xsl:output method="text"/>' +
+            '<xsl:template match="/"><xsl:apply-templates select="a:r"/></xsl:template>' +
+            '<xsl:template match="a:e[@at]">main</xsl:template>';
+        const imported = stylesheet(
+            '<xsl:template match="a:r[1]" priority="9">wrong</xsl:template>' +
+            '<xsl:template match="b:r[1]">imported <xsl:value-of select="count(a:e)"/> <xsl:apply-templates select="b:e"/></xsl:template>',
+            'xmlns:a="urn:other" xmlns:b="urn:p"'
+        );
+        expect(await run(main, imported)).toBe('imported 0main');
+    });
+});

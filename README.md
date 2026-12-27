@@ -209,6 +209,7 @@ const xslt = new Xslt({
     - **Must be synchronous** — `document()` is evaluated synchronously during XPath evaluation, so it can't `await` a fetch. Pre-load and cache documents ahead of time if they come from an async source.
     - Inherited automatically by nested contexts (e.g. inside `xsl:for-each`, `xsl:apply-templates`), so it only needs to be set once on the `Xslt` constructor.
 - `collectionLoader` (`(uri?: string) => XNode[] | null`, optional): resolves the URI passed to the XPath `collection()` function, or `undefined` for the default collection. Must return the nodes of the collection, usually parsed documents, or `null`/`undefined` if there is no such collection, which is an error (`FODC0002`). Like `documentLoader`, it must be synchronous. Not set by default.
+- `textLoader` (`(uri: string, encoding?: string) => string | null`, optional): resolves the URI passed to the XPath functions `unparsed-text()` and `unparsed-text-available()`. A relative URI is resolved first against the location of the stylesheet module, if `stylesheetUri` is given. Must return the text, or `null`/`undefined` if it can't be loaded, which is an error (`FOUT1170`) in `unparsed-text()`. The encoding is the second argument of the function, if there is one. Like `documentLoader`, it must be synchronous. It is called once for each URI and encoding in a transformation. Not set by default.
 
 **`documentLoader` examples:**
 
@@ -558,6 +559,14 @@ After version 6.2.0:
 - In XPath 2.0 and later, `for`, `some` and `every` don't change the context: `.`, `position()` and relative paths mean the same inside and outside them. Use the variable, as in `for $x in item return $x/@id`, which gave nothing before when the variable had a node.
 - `documentLoader` is called once for each URI in a transformation, so `document()` always gives the same nodes for the same URI.
 - The `errors` attribute of `<xsl:catch>` matches the codes of all errors, by namespace, as in `err:FODC0002`. Before, most codes were only matched without the prefix. It accepts lists separated by spaces, and `*:name`.
+- Regular expressions follow the XPath syntax, in `matches()`, `replace()`, `tokenize()` and `<xsl:analyze-string>`. `\d` and `\w` match digits and letters of all scripts, and `\w` doesn't match `_`. What only JavaScript has, such as `\b` and lookaheads, still works.
+- `tokenize()` gives an empty string for a separator at the start or at the end, and between two separators together, as the standard requires. Before, it left them out. To ignore them, use `tokenize($text)`, which splits at whitespace, or add the predicate `[. != '']`.
+- `replace()` and `tokenize()` fail if the regular expression matches the empty string, and `replace()` fails if the replacement has a `$` that is not before a digit. Write it as `\$`.
+- In XPath 2.0 and later, text that is not a number is an error in `sum()` and `avg()`, and also in `max()` and `min()` if it comes from a node or is together with numbers. Before, the result was `NaN`.
+- `element-available()` and `function-available()` know all the instructions and functions that are supported. `element-available()` gives `false` for names that are not in the XSLT namespace, such as `if` without a prefix.
+- XPath expressions and match patterns use the namespace prefixes declared around them, anywhere in the stylesheet. Before, they only used the ones of the root elements, and a prefix with different namespaces in two modules had the same meaning in both.
+- A prefix that is not declared is an error in `xs:QName()` and in `cast as xs:QName`.
+- `QName()`, `resolve-QName()` and `node-name()` give `xs:QName` values, which are compared by namespace, not strings. Compare them with other names, as in `node-name(.) eq xs:QName('p:item')`, or use `name(.) = 'p:item'` to compare strings.
 
 #### Version 2
 

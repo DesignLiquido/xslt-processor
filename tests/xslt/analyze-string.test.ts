@@ -341,4 +341,35 @@ describe('xsl:analyze-string (XSLT 2.0)', () => {
             /must be a child of.*analyze-string/
         );
     });
+
+    describe('regular expression', () => {
+        const analyze = async (text: string, attributes: string) => {
+            const xmlParser = new XmlParser();
+            return new Xslt().xsltProcess(
+                xmlParser.xmlParse(`<r>${text}</r>`),
+                xmlParser.xmlParse(
+                    `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/>
+                    <xsl:template match="/"><xsl:analyze-string select="r" ${attributes}>
+                        <xsl:matching-substring>[<xsl:value-of select="."/>]</xsl:matching-substring>
+                        <xsl:non-matching-substring><xsl:value-of select="."/></xsl:non-matching-substring>
+                    </xsl:analyze-string></xsl:template></xsl:stylesheet>`
+                )
+            );
+        };
+
+        it('follows the XPath syntax', async () => {
+            assert.equal(await analyze('1a:b 2', 'regex="\\i\\c*"'), '1[a:b] 2');
+            assert.equal(await analyze('abc', 'regex="[a-z-[b]]"'), '[a]b[c]');
+        });
+
+        it('accepts all flags', async () => {
+            assert.equal(await analyze('abAB', 'regex="a b" flags="xi"'), '[ab][AB]');
+            assert.equal(await analyze('a.b', 'regex="." flags="q"'), 'a[.]b');
+        });
+
+        it('fails if it is not valid', async () => {
+            await assert.rejects(analyze('a', 'regex="["'), /XTDE1140/);
+            await assert.rejects(analyze('a', 'regex="a" flags="z"'), /XTDE1145/);
+        });
+    });
 });
