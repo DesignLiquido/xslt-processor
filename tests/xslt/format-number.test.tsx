@@ -251,6 +251,26 @@ describe('format-number', () => {
             assert.equal(await xslt.xsltProcess(xml, main), '<o>found</o>');
         });
 
+        it('finds the formats of a used package from its variables', async () => {
+            const xmlParser = new XmlParser();
+            const xslt = new Xslt();
+            const pkg = (name: string, content: string) => xmlParser.xmlParse(
+                `<xsl:package version="3.0" name="${name}" package-version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</xsl:package>`
+            );
+            xslt.setPackageLoader(async () => pkg('library', eu +
+                '<xsl:expose component="variable" names="price" visibility="public"/>' +
+                `<xsl:variable name="price" select="${euCall}"/>`
+            ));
+            const main = (formats: string, call: string) => pkg('main', '<xsl:use-package name="library" package-version="1.0"><xsl:accept component="variable" names="price" visibility="public"/></xsl:use-package>' +
+                formats + `<xsl:template match="/"><o><xsl:value-of select="$price"/>|<xsl:value-of select="${call}"/></o></xsl:template>`);
+            const xml = xmlParser.xmlParse('<root/>');
+            assert.equal(await xslt.xsltProcess(xml, main('', defaultCall)), '<o>1.234,50|1,234.50</o>');
+            assert.equal(
+                await xslt.xsltProcess(xml, main('<xsl:decimal-format name="eu" decimal-separator="!"/>', `format-number(1.5, '0!0', 'eu')`)),
+                '<o>1.234,50|1!5</o>'
+            );
+        });
+
         describe('with a prefix declared on the element with the expression', () => {
             const format = '<xsl:decimal-format name="a:f" decimal-separator=","/>';
             const call = `format-number(1.5, '0,0', 'w:f')`;

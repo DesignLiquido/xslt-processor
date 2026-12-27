@@ -5434,8 +5434,14 @@ export class Xslt {
             // Look at accepted components
             usedPkg.acceptedComponents.forEach((component, componentKey) => {
                 if (component.type === 'variable' && component.name && component.isAccepted) {
-                    // Process this variable node to get its value
-                    this.xsltVariable(context, component.node, false);
+                    // Process this variable node to get its value, as seen from its own package
+                    const instruction = context.instruction;
+                    try {
+                        context.instruction = component.node;
+                        this.xsltVariable(context, component.node, false);
+                    } finally {
+                        context.instruction = instruction;
+                    }
                 }
             });
         });
