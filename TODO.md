@@ -43,10 +43,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 These are incomplete:
 
-- [ ] `document()`, `doc()`, `doc-available()` and `collection()` give relative URIs to their loader as they are written, instead of resolving them against the static base URI, as `unparsed-text()` does.
+- [ ] `base-uri()` and `document-uri()` don't know the location of a document, such as the URI given to `documentLoader`, so they give nothing.
 - [ ] `format-date()`, `format-time()` and `format-dateTime()` write ordinals and numbers in words only in English, and ignore their last argument, the place.
 - [ ] Values of nodes without a type (`xs:untypedAtomic`) can't be told apart from strings once they are atomized, as in `data(@x)`. So `max()` and `min()` compare strings as numbers if all of them are numbers: `max(('9', '10'))` gives `10`, not `9`, and `sum()` and `avg()` accept such strings.
-- [ ] The `regex` and `flags` attributes of `xsl:analyze-string` are not attribute value templates, so `{2}` must be written as it is, not as `{{2}}`.
 
 ## XSLT 3.0
 

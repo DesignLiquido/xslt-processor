@@ -499,15 +499,21 @@ export class NodeConverter {
 
         // document() function - XSLT specific (Section 12.1)
         // Signature: document(context, uriOrNodeSet, baseNode?)
-        // Note: This is a basic implementation. Full implementation requires document loading.
-        functions.document = (_context: XPathContext, uriOrNodeSet: any, _baseNode?: any) => {
-            const uri = Array.isArray(uriOrNodeSet)
-                ? (uriOrNodeSet[0]?.textContent || String(uriOrNodeSet[0] || ''))
-                : String(uriOrNodeSet || '');
+        // The URI of a node is relative to that node, and other URIs to the stylesheet module.
+        functions.document = (_context: XPathContext, uriOrNodeSet: any, baseNode?: any) => {
+            const base = Array.isArray(baseNode) ? sortInDocumentOrder([...baseNode])[0] : baseNode;
+            const documents = new Set<XPathNode>();
+            for (const item of Array.isArray(uriOrNodeSet) ? uriOrNodeSet : [uriOrNodeSet]) {
+                const isNode = item !== null && typeof item === 'object' && typeof item.nodeType === 'number';
+                const relativeTo = baseNode === undefined ? (isNode ? item : exprContext.instruction) : base;
 
-            // Without the document, the result is an empty node-set
-            const document = this.loadDocument(uri, exprContext, 'document');
-            return document ? [document] : [];
+                // A document that is not available is left out of the result
+                const document = this.loadDocument(this.toXPathString(item), relativeTo, exprContext, 'document');
+                if (document) {
+                    documents.add(document);
+                }
+            }
+            return sortInDocumentOrder(Array.from(documents));
         };
 
         // doc() and doc-available() functions (XPath 2.0). Unlike document(), doc() fails
@@ -517,18 +523,19 @@ export class NodeConverter {
                 return [];
             }
             const location = this.toXPathString(uri);
-            const document = this.loadDocument(location, exprContext);
+            const document = this.loadDocument(location, exprContext.instruction, exprContext);
             if (!document) {
                 throw new XPathDynamicError('FODC0002', `doc(): the document "${location}" is not available`);
             }
             return [document];
         };
         functions['doc-available'] = (_context: XPathContext, uri: any) => !(Array.isArray(uri) && uri.length === 0) &&
-            this.loadDocument(this.toXPathString(uri), exprContext) !== null;
+            this.loadDocument(this.toXPathString(uri), exprContext.instruction, exprContext) !== null;
 
         // collection() function (XPath 2.0)
         functions.collection = (_context: XPathContext, uri?: any) => {
-            const location = this.toXPathString(uri ?? []) || undefined;
+            const reference = this.toXPathString(uri ?? []);
+            const location = reference ? resolveUri(reference, this.getStaticBaseUri(exprContext)) : undefined;
             const loaded = exprContext.loadedCollections.get(location) ?? exprContext.collectionLoader?.(location);
             if (!loaded) {
                 const name = location === undefined ? 'default collection' : `collection "${location}"`;
@@ -620,17 +627,25 @@ export class NodeConverter {
 
     /**
      * Loads a document with the `documentLoader`, only once for each URI.
-     * @param uri The URI. The empty string is the stylesheet itself.
+     * @param reference The URI. The empty string is the document that has the base node.
+     * @param baseNode The node that a relative URI is resolved against: the current
+     * instruction, for a URI that is in the stylesheet.
      * @param exprContext The expression context.
      * @param reportedAs The function that warns about an error of the loader, if any.
      * @returns The document, or null if it is not available.
      */
-    private loadDocument(uri: string, exprContext: ExprContext, reportedAs?: string): XPathNode | null {
-        if (!uri) {
-            const stylesheet = exprContext.stylesheetRoot ?? exprContext.root;
-            return stylesheet ? this.adaptXNode(stylesheet) : null;
+    private loadDocument(
+        reference: string,
+        baseNode: XNode | undefined,
+        exprContext: ExprContext,
+        reportedAs?: string
+    ): XPathNode | null {
+        if (!reference) {
+            const root = this.documentOf(baseNode, exprContext) ?? exprContext.root;
+            return root ? this.adaptXNode(root) : null;
         }
 
+        const uri = resolveUri(reference, this.getBaseUri(baseNode, exprContext));
         let document = exprContext.loadedDocuments.get(uri);
         if (document === undefined) {
             try {
@@ -701,14 +716,31 @@ export class NodeConverter {
      * stylesheet module, changed by the `xml:base` attributes around it.
      */
     private getStaticBaseUri(exprContext: ExprContext): string | undefined {
-        const instruction = exprContext.instruction;
-        const root = this.rootOf(instruction) as (XNode & { documentUri?: string | null }) | null;
-        const isMain = !root || root === exprContext.stylesheetRoot;
-        let uri = (isMain ? exprContext.stylesheetUri : undefined) ?? root?.documentUri ?? undefined;
+        return this.getBaseUri(exprContext.instruction, exprContext);
+    }
+
+    /**
+     * The document that has a node. A temporary tree, such as the content of a variable,
+     * belongs to the stylesheet module that creates it, taken to be the current one.
+     */
+    private documentOf(node: XNode | undefined, exprContext: ExprContext): XNode | undefined {
+        return [node, exprContext.instruction]
+            .map((candidate) => this.rootOf(candidate))
+            .find((root) => root?.nodeType === DOM_DOCUMENT_NODE) ?? exprContext.stylesheetRoot;
+    }
+
+    /**
+     * The base URI of a node: the location of its document, changed by the `xml:base`
+     * attributes around it, or undefined if it is not known.
+     */
+    private getBaseUri(node: XNode | undefined, exprContext: ExprContext): string | undefined {
+        const document = this.documentOf(node, exprContext) as (XNode & { documentUri?: string | null }) | undefined;
+        const isMain = document === exprContext.stylesheetRoot;
+        let uri = (isMain ? exprContext.stylesheetUri : undefined) ?? document?.documentUri ?? undefined;
 
         const bases: string[] = [];
-        for (let node = instruction; node?.nodeType === DOM_ELEMENT_NODE; node = node.parentNode) {
-            const base = node.getAttributeValue('xml:base');
+        for (let ancestor = node; ancestor; ancestor = ancestor.parentNode) {
+            const base = ancestor.nodeType === DOM_ELEMENT_NODE && ancestor.getAttributeValue('xml:base');
             if (base) {
                 bases.unshift(base);
             }
