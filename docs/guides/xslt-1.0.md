@@ -364,6 +364,12 @@ const xslt = new Xslt({
 });
 ```
 
+With the `stylesheetUri` option, `documentLoader` receives the URI resolved against
+the location of the stylesheet: `document('catalog.xml')` asks for
+`https://example.com/catalog.xml` if the stylesheet is `https://example.com/main.xsl`.
+The URI of a node, as in `document(@href)`, is resolved against the location of the
+document that has the node, which is the second argument of `xmlParse()`.
+
 ---
 
 ## Best Practices

@@ -202,6 +202,9 @@ export class Xslt {
     outputIndent: boolean;
     itemSeparator: string;
 
+    /** The `xsl:analyze-string` elements whose `regex` already had a warning about its braces. */
+    private regexesWithWarning: WeakSet<XNode> = new WeakSet();
+
     /** The items that gave the text nodes written by `writeItem`. */
     private writtenItems: WeakMap<XNode, ItemNode> = new WeakMap();
 
@@ -4797,6 +4800,22 @@ export class Xslt {
     }
 
     /**
+     * Warns, once for each instruction, about a `regex` such as `\d{2}` or `\p{Lu}`. It is an
+     * attribute value template, in which these braces have an expression.
+     */
+    private warnAboutBracesInRegex(template: XNode, regex: string): void {
+        const [found] = /\{\d+(,\d*)?\}|\\[pP]\{[A-Za-z][\w-]*\}/.exec(regex.replace(/\{\{|\}\}/g, '')) ?? [];
+        if (!found || this.regexesWithWarning.has(template)) {
+            return;
+        }
+        this.regexesWithWarning.add(template);
+        const doubled = found.replace('{', '{{').replace('}', '}}');
+        this.warningsCallback(
+            `The regex attribute of <xsl:analyze-string> is an attribute value template: write "${doubled}" instead of "${found}".`
+        );
+    }
+
+    /**
      * Implements `xsl:analyze-string` (XSLT 2.0).
      *
      * Processes a string using a regular expression, with separate handling
@@ -4809,7 +4828,6 @@ export class Xslt {
     protected async xsltAnalyzeString(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
         const selectAttr = xmlGetAttribute(template, 'select');
         const regexAttr = xmlGetAttribute(template, 'regex');
-        const flagsAttr = xmlGetAttribute(template, 'flags') || '';
 
         if (!selectAttr) {
             throw new Error('<xsl:analyze-string> requires a select attribute.');
@@ -4839,9 +4857,13 @@ export class Xslt {
             }
         }
 
+        this.warnAboutBracesInRegex(template, regexAttr);
+        const pattern = this.xsltAttributeValue(regexAttr, context);
+        const flags = this.evaluateOptionalAttribute(template, 'flags', context) ?? '';
+
         let regex: RegExp;
         try {
-            regex = createRegex(regexAttr, flagsAttr, 'g');
+            regex = createRegex(pattern, flags, 'g');
         } catch (e) {
             const code = e.code === 'FORX0001' ? 'XTDE1145' : 'XTDE1140';
             throw new XPathDynamicError(code, `Invalid regular expression in xsl:analyze-string: ${e.message}`);

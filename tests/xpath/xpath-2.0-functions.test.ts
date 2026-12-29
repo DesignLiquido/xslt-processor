@@ -475,3 +475,96 @@ describe('QNames and namespaces in scope', () => {
         expect(await run(main, imported)).toBe('imported 0main');
     });
 });
+
+describe('URIs of document(), doc() and collection()', () => {
+    const base = 'https://example.com/styles';
+    const documents: { [uri: string]: string } = {
+        [`${base}/a.xml`]: '<d n="main"><ref>b.xml</ref></d>',
+        [`${base}/b.xml`]: '<d n="main b"/>',
+        [`${base}/lib/a.xml`]: '<d n="lib"/>',
+        [`${base}/sub/a.xml`]: '<d n="sub"/>',
+        'https://example.com/data/a.xml': '<d n="data"/>',
+        'https://example.com/data/b.xml': '<d n="data b"/>',
+        'https://example.com/data/other/b.xml': '<d n="other b"/>',
+        'a.xml': '<d n="as written"/>',
+        'b.xml': '<d n="b as written"/>'
+    };
+    const loadDocument = (uri: string) => (documents[uri] ? new XmlParser().xmlParse(documents[uri]) : null);
+    const stylesheet = (content: string) =>
+        `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</xsl:stylesheet>`;
+    const run = async (content: string, options = {}, imported = '', documentUri = 'https://example.com/data/r.xml') => {
+        const xmlParser = new XmlParser();
+        return new Xslt({
+            stylesheetUri: `${base}/main.xsl`,
+            documentLoader: loadDocument,
+            fetchFunction: async () => stylesheet(imported),
+            ...options
+        }).xsltProcess(
+            xmlParser.xmlParse('<r><u>a.xml</u><u>b.xml</u><u xml:base="other/">b.xml</u><e/></r>', documentUri),
+            xmlParser.xmlParse(stylesheet(
+                `${imported ? '<xsl:import href="lib/i.xsl"/>' : ''}<xsl:output method="text"/>` +
+                `<xsl:template match="/">${content}</xsl:template>`
+            ))
+        );
+    };
+    const valueOf = (expression: string, options = {}, documentUri?: string) =>
+        run(`<xsl:value-of select="${expression}" separator="|"/>`, options, '', documentUri);
+
+    it.each([
+        // A string is relative to the stylesheet
+        ["document('a.xml')/d/@n", 'main'],
+        ["doc('a.xml')/d/@n", 'main'],
+        ["doc('../data/a.xml')/d/@n", 'data'],
+        ["doc('https://example.com/data/a.xml')/d/@n", 'data'],
+        ["doc-available('a.xml'), doc-available('c.xml')", 'true|false'],
+        ["doc('a.xml') is doc('sub/../a.xml')", 'true'],
+        ["document(('a.xml', 'b.xml', 'a.xml', 'c.xml'))/d/@n", 'main|main b'],
+        // A node is relative to its document and to xml:base
+        ['document(/r/u[1])/d/@n', 'data'],
+        ['document(/r/u)/d/@n', 'data|data b|other b'],
+        ["document(document('a.xml')/d/ref)/d/@n", 'main b'],
+        ['doc(/r/u[1])/d/@n', 'main'],
+        // The second argument of document()
+        ["document('a.xml', /)/d/@n", 'data'],
+        ["document('b.xml', /r/u[3])/d/@n", 'other b'],
+        ["document(/r/u[1], document(''))/d/@n", 'main'],
+        ["name(document('', /)/*)", 'r'],
+        ['name(document(/r/e)/*)', 'r'],
+        ["local-name(document('')/*)", 'stylesheet'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await valueOf(expression)).toBe(expected);
+    });
+
+    it('are given as they are written if the location is not known', async () => {
+        const options = { stylesheetUri: undefined };
+        expect(await valueOf("doc('a.xml')/d/@n", options)).toBe('as written');
+        expect(await valueOf('document(/r/u[2])/d/@n', options, null as any)).toBe('b as written');
+    });
+
+    it('are resolved against xml:base in the stylesheet', async () => {
+        const read = '<xsl:value-of select="doc(\'a.xml\')/d/@n"/>';
+        expect(await run(`<a xml:base="sub/">${read}</a>-${read}`)).toBe('sub-main');
+    });
+
+    it('are resolved against the module that has the expression', async () => {
+        const read = '<xsl:value-of select="doc(\'a.xml\')/d/@n, count(document(\'\')//xsl:template)"/>';
+        const imported = `<xsl:template name="t">${read}</xsl:template><xsl:template name="u"/>`;
+        expect(await run(`<xsl:call-template name="t"/>-${read}`, {}, imported)).toBe('lib 2-main 1');
+    });
+
+    it.each([
+        ['<xsl:variable name="v">a.xml</xsl:variable>', '$v'],
+        ['<xsl:variable name="v"><u>a.xml</u></xsl:variable>', '$v/u'],
+        ['<xsl:variable name="v" as="element()"><u>a.xml</u></xsl:variable>', '$v'],
+    ])('are resolved against the stylesheet in the content of a variable: %s', async (variable, expression) => {
+        const read = `${variable}<xsl:value-of select="document(${expression})/d/@n"/>`;
+        expect(await run(read)).toBe('main');
+        expect(await run('<xsl:call-template name="t"/>', {}, `<xsl:template name="t">${read}</xsl:template>`)).toBe('lib');
+    });
+
+    it('are resolved for the collectionLoader, except the default collection', async () => {
+        const collectionLoader = jest.fn((): any[] => []);
+        await valueOf("count(collection('c')), count(collection()), count(collection('sub/../c'))", { collectionLoader });
+        expect(collectionLoader.mock.calls).toEqual([[`${base}/c`], [undefined]]);
+    });
+});

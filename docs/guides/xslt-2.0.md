@@ -111,8 +111,10 @@ Process a string using regular expressions, with separate handling for matching 
 | Attribute | Required | Description |
 |-----------|----------|-------------|
 | `select` | Yes | String to analyze |
-| `regex` | Yes | Regular expression pattern |
-| `flags` | No | Regex flags (s, m, i, x, q) |
+| `regex` | Yes | Regular expression pattern (attribute value template) |
+| `flags` | No | Regex flags: s, m, i, x, q (attribute value template) |
+
+Since `regex` is an attribute value template, double the braces of the regular expression, as in `[0-9]{{2}}` and `\p{{Lu}}`. `[0-9]{2}` would be the same as `[0-9]2`.
 
 **Context Functions**:
 - `regex-group(n)` - Returns the nth captured group (0 = full match, 1+ = capture groups)
@@ -447,7 +449,7 @@ All date/time component extraction and timezone functions are implemented:
 | `codepoint-equal($a, $b)` | Whether two strings have the same code points |
 | `default-collation()` | URI of the default collation, which is always the codepoint one |
 | `deep-equal($a, $b)` | Whether two sequences have the same content |
-| `doc($uri)` | Document given by the `documentLoader` option. It is an error if there is none |
+| `doc($uri)` | Document given by the `documentLoader` option. It is an error if there is none. A relative URI is resolved against `static-base-uri()` |
 | `doc-available($uri)` | Whether `doc()` can give the document |
 | `collection($uri?)` | Nodes given by the `collectionLoader` option |
 | `unparsed-text($uri, $encoding?)` | Text given by the `textLoader` option. It is an error if there is none |
@@ -632,7 +634,7 @@ const xsl = parser.xmlParse(`
 
 ```xml
 <!-- Complex string parsing made simple -->
-<xsl:analyze-string select="$phone" regex="(\d{3})-(\d{3})-(\d{4})">
+<xsl:analyze-string select="$phone" regex="(\d{{3}})-(\d{{3}})-(\d{{4}})">
   <xsl:matching-substring>
     <area-code><xsl:value-of select="regex-group(1)"/></area-code>
     <exchange><xsl:value-of select="regex-group(2)"/></exchange>

@@ -52,7 +52,7 @@ describe('xsl:analyze-string (XSLT 2.0)', () => {
             <xsl:output method="xml" omit-xml-declaration="yes"/>
             <xsl:template match="/">
                 <result>
-                    <xsl:analyze-string select="//date" regex="(\\d{4})-(\\d{2})-(\\d{2})">
+                    <xsl:analyze-string select="//date" regex="(\\d{{4}})-(\\d{{2}})-(\\d{{2}})">
                         <xsl:matching-substring>
                             <year><xsl:value-of select="regex-group(1)"/></year>
                             <month><xsl:value-of select="regex-group(2)"/></month>
@@ -343,9 +343,9 @@ describe('xsl:analyze-string (XSLT 2.0)', () => {
     });
 
     describe('regular expression', () => {
-        const analyze = async (text: string, attributes: string) => {
+        const analyze = async (text: string, attributes: string, xslt = new Xslt()) => {
             const xmlParser = new XmlParser();
-            return new Xslt().xsltProcess(
+            return xslt.xsltProcess(
                 xmlParser.xmlParse(`<r>${text}</r>`),
                 xmlParser.xmlParse(
                     `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/>
@@ -356,6 +356,31 @@ describe('xsl:analyze-string (XSLT 2.0)', () => {
                 )
             );
         };
+
+        it.each([
+            ['a1b22', 'regex="[0-9]{{2}}"', 'a1b[22]'],
+            ['a1b22', 'regex="{concat(\'b\', 2)}"', 'a1[b2]2'],
+            ['3 333', 'regex="3{{{string-length(r)-2}}}"', '3 [333]'],
+            ['aBc', 'regex="b" flags="{if (r) then \'i\' else \'\'}"', 'a[B]c'],
+            ['aBc', 'regex="b" flags="{()}"', 'aBc'],
+        ])('regex and flags are attribute value templates: "%s" with %s', async (text, attributes, expected) => {
+            const xslt = new Xslt();
+            xslt['warningsCallback'] = jest.fn();
+            expect((await analyze(text, attributes, xslt)).trim()).toBe(expected);
+            expect(xslt['warningsCallback']).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['[0-9]{2}', '"{{2}}" instead of "{2}"'],
+            ['[0-9]{1,2}', '"{{1,2}}" instead of "{1,2}"'],
+            ['\\p{Lu}', '"\\p{{Lu}}" instead of "\\p{Lu}"'],
+        ])('warns about the braces of %s', async (regex, message) => {
+            const xslt = new Xslt();
+            xslt['warningsCallback'] = jest.fn();
+            await analyze('a1b22', `regex="${regex}"`, xslt).catch((): void => undefined);
+            expect(xslt['warningsCallback']).toHaveBeenCalledTimes(1);
+            expect(xslt['warningsCallback']).toHaveBeenCalledWith(expect.stringContaining(message));
+        });
 
         it('follows the XPath syntax', async () => {
             assert.equal(await analyze('1a:b 2', 'regex="\\i\\c*"'), '1[a:b] 2');
