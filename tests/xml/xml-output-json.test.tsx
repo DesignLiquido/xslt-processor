@@ -165,5 +165,16 @@ describe('JSON Output', () => {
         const parsed = JSON.parse(result);
         assert(typeof parsed === 'object');
     });
-});
 
+    it('should prefix attributes with @, without namespace declarations', async () => {
+        const xmlParser = new XmlParser();
+        const result = await new Xslt({ outputMethod: 'json' }).xsltProcess(
+            xmlParser.xmlParse('<r xmlns:q="urn:q" a="1"><b c="2">t</b></r>'),
+            xmlParser.xmlParse(
+                '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+                    '<xsl:template match="/"><xsl:copy-of select="r"/></xsl:template></xsl:stylesheet>'
+            )
+        );
+        assert.deepStrictEqual(JSON.parse(result), { r: { '@a': '1', b: { '@c': '2', '#text': 't' } } });
+    });
+});

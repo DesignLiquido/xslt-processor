@@ -15,11 +15,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### XPath 1.0 and source documents
 
 - [ ] Only the internal DTD subset is read. External subsets, external entities and parameter entities are not used.
-- [ ] `@*` includes namespace declarations, such as `xmlns:p="..."`. The attribute axis of the XPath library must leave them out.
-
-### Output
-
-- [ ] `outputMethod: 'json'` leaves attributes out, although the README says that they are prefixed with `@`.
 
 ## XSLT 2.0
 
