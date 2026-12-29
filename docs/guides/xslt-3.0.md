@@ -445,6 +445,38 @@ With a `name` attribute, the declaration applies to the templates of that mode. 
 
 ---
 
+### xsl:map / xsl:map-entry ✅
+
+`xsl:map` joins the maps that its content gives, usually with `xsl:map-entry`, into one. The value of an entry is in `select` or in its content.
+
+```xml
+<xsl:output method="json"/>
+<xsl:template match="/users">
+  <xsl:map>
+    <xsl:for-each select="user">
+      <xsl:map-entry key="@id" select="string(name)"/>
+    </xsl:for-each>
+  </xsl:map>
+</xsl:template>
+```
+
+The result is JSON such as `{"u1":"Alice","u2":"Bob"}`. In JSON, an empty sequence is `null`, an element is a string with its XML, and a sequence with more than one item is an error: use an array.
+
+To keep a map in a variable, declare its type. Without `as`, the value is a document with the text of the map:
+
+```xml
+<xsl:variable name="names" as="map(*)">
+  <xsl:map>
+    <xsl:map-entry key="'u1'" select="'Alice'"/>
+  </xsl:map>
+</xsl:variable>
+<xsl:value-of select="$names?u1"/>
+```
+
+Two entries with the same key are an error (`XTDE3365`). `xsl:function` doesn't support `xsl:map` yet: use a map constructor, as in `<xsl:sequence select="map{'a': 1}"/>`.
+
+---
+
 ### xsl:where-populated ✅
 
 Writes its content only if it is not empty. Elements without children, even if they have attributes, and empty strings are left out.

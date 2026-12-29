@@ -290,6 +290,8 @@ console.log(parsed.root.users.user); // ["Alice", "Bob"]
 - Attributes are prefixed with `@` (when present in the output)
 - Mixed text and element content uses the `#text` property for text nodes
 
+If the result is a map or an array (XSLT 3.0), as given by `<xsl:map>` or `<xsl:sequence select="map{'a': 1}"/>`, it is written as it is: `{"a":1}`.
+
 #### Adaptive Output Format
 
 When using `outputMethod: 'adaptive'`, the XSLT processor automatically detects the most appropriate output format based on the transformation result. This implements XSLT 3.1 adaptive output behavior.

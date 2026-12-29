@@ -29,6 +29,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).
 - [ ] `xsl:variable`: `as` neither converts nor checks the value.
+- [ ] `xsl:function`: only the first `xsl:sequence` or `xsl:value-of` with `select` directly inside it gives the result. Other instructions, such as `xsl:variable`, `xsl:choose` and `xsl:map`, are ignored.
 - [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
 - [ ] `use-when` is ignored.
 
@@ -52,7 +53,6 @@ These are incomplete:
 
 - [ ] `xsl:source-document`
 - [ ] `xsl:assert`
-- [ ] `xsl:map` and `xsl:map-entry`
 - [ ] The `xsl:initial-template` entry point
 
 ### Incomplete instructions
