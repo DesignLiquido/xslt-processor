@@ -34,14 +34,14 @@ const XSLT_NAMESPACE = 'http://www.w3.org/1999/XSL/Transform';
 
 /** The XSLT elements that `element-available()` knows. */
 const SUPPORTED_ELEMENTS = [
-    'accept', 'analyze-string', 'apply-imports', 'apply-templates', 'attribute', 'attribute-set', 'call-template',
+    'accept', 'analyze-string', 'apply-imports', 'apply-templates', 'attribute', 'attribute-set', 'break', 'call-template',
     'catch', 'choose', 'comment', 'copy', 'copy-of', 'decimal-format', 'element', 'evaluate', 'expose', 'fallback',
     'for-each', 'for-each-group', 'function', 'if', 'import', 'include', 'iterate', 'key', 'matching-substring',
     'message', 'mode', 'namespace', 'namespace-alias', 'next-iteration', 'next-match', 'non-matching-substring',
     'number', 'on-completion', 'on-empty', 'on-non-empty', 'otherwise', 'output', 'override', 'package', 'param',
     'perform-sort', 'preserve-space', 'processing-instruction', 'result-document', 'sequence', 'sort',
     'strip-space', 'stylesheet', 'template', 'text', 'transform', 'try', 'use-package', 'value-of', 'variable',
-    'when', 'with-param'
+    'when', 'where-populated', 'with-param'
 ];
 
 /** The number of arguments, minimum and maximum, of the functions that `NodeConverter` defines. */

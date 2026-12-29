@@ -244,9 +244,30 @@ A looping construct with accumulators, providing more control than `xsl:for-each
 | Element | Description |
 |---------|-------------|
 | `xsl:param` | Declare iteration parameters (accumulators) |
-| `xsl:next-iteration` | Update parameters for next iteration |
-| `xsl:on-completion` | Execute when iteration completes |
-| `xsl:break` | Exit iteration early (not yet implemented) |
+| `xsl:on-completion` | Execute after the last item, unless `xsl:break` ends the loop |
+| `xsl:next-iteration` | Update parameters for next iteration. The others keep their values |
+| `xsl:break` | Write its content, or the value of `select`, and end the loop |
+
+`xsl:next-iteration` and `xsl:break` must be the last instruction of `xsl:iterate`, or of an `xsl:if`, `xsl:choose` or `xsl:try` that is itself the last one.
+
+**Example: Stop at a Limit**
+
+```xml
+<xsl:iterate select="order">
+  <xsl:param name="total" select="0"/>
+  <xsl:choose>
+    <xsl:when test="$total + @amount gt 1000">
+      <xsl:break><limit-reached at="{@id}"/></xsl:break>
+    </xsl:when>
+    <xsl:otherwise>
+      <xsl:copy-of select="."/>
+      <xsl:next-iteration>
+        <xsl:with-param name="total" select="$total + @amount"/>
+      </xsl:next-iteration>
+    </xsl:otherwise>
+  </xsl:choose>
+</xsl:iterate>
+```
 
 **Example: Running Total**
 
@@ -390,6 +411,24 @@ Conditional processing based on whether a sequence-generating instruction produc
 - `xsl:for-each`
 - `xsl:for-each-group`
 - `xsl:apply-templates`
+
+---
+
+### xsl:where-populated ✅
+
+Writes its content only if it is not empty. Elements without children, even if they have attributes, and empty strings are left out.
+
+```xml
+<xsl:where-populated>
+  <ul class="items">
+    <xsl:for-each select="items/item">
+      <li><xsl:value-of select="."/></li>
+    </xsl:for-each>
+  </ul>
+</xsl:where-populated>
+```
+
+Without items, there is no `<ul>` in the output.
 
 ---
 
@@ -779,7 +818,6 @@ The following XSLT 3.0 features are planned for future implementation:
 | Feature | Description | Status |
 |---------|-------------|--------|
 | `xsl:assert` | Assertions for debugging | Planned |
-| `xsl:break` | Exit from xsl:iterate | Planned |
 | `xsl:global-context-item` | Global context declaration | Planned |
 | True streaming parser | Event-based XML parsing | Planned |
 

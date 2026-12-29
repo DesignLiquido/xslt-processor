@@ -582,6 +582,8 @@ After version 6.2.0:
 - `<xsl:strip-space>` removes whitespace before the transformation, from the source document and from the ones loaded with `document()`, `doc()` and `collection()`. So `count(text())`, `position()` and `string()` no longer see it. Before, it was only left out of the output. The documents that you give to `xsltProcess()` are not changed.
 - `<xsl:strip-space>` doesn't apply to the content of variables, and a prefix that is not declared in it is an error. A name is chosen before a wildcard: with `<xsl:strip-space elements="p"/>` and `<xsl:preserve-space elements="*"/>`, whitespace in `p` is stripped.
 - The `stripSpacePatterns` and `preserveSpacePatterns` properties of `Xslt` were removed. Use `<xsl:strip-space>` and `<xsl:preserve-space>` in the stylesheet.
+- In `<xsl:iterate>`, `position()` and `last()` are the position of the item and the number of items. Before, both were always 1.
+- `<xsl:next-iteration>` must be the last instruction of `<xsl:iterate>`, or of an `<xsl:if>`, `<xsl:choose>` or `<xsl:try>` inside it, and can only have the parameters that `<xsl:iterate>` declares. Anything else is an error, as the standard requires.
 - No-break spaces are not whitespace: `<td>&#160;</td>` in a stylesheet writes the space. Before, it was removed.
 
 #### Version 2
