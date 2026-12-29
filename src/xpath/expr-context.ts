@@ -61,6 +61,12 @@ export class ExprContext {
      */
     systemProperties?: { [name: string]: string };
 
+    /**
+     * Strips the whitespace of a source document, by the `xsl:strip-space` declarations, if
+     * there are any. The result may be a copy.
+     */
+    stripWhitespace?: (document: XNode) => XNode;
+
     /** Loader for the collection() function. */
     collectionLoader?: (uri?: string) => XNode[] | null;
 
@@ -251,6 +257,7 @@ export class ExprContext {
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
         this.stylesheetUri = opt_parent?.stylesheetUri;
         this.instruction = opt_parent?.instruction;
+        this.stripWhitespace = opt_parent?.stripWhitespace;
         this.documentLoader = opt_parent?.documentLoader;
         this.collectionLoader = opt_parent?.collectionLoader;
         this.textLoader = opt_parent?.textLoader;

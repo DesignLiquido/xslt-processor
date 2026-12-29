@@ -444,7 +444,7 @@ This library supports `xsl:strip-space` and `xsl:preserve-space` for controlling
 
 #### `xsl:strip-space`
 
-Use `<xsl:strip-space>` to remove whitespace-only text nodes from specified elements in the input document:
+Use `<xsl:strip-space>` to remove whitespace-only text nodes from specified elements in the input document, and in the documents loaded with `document()`, `doc()` and `collection()`. Expressions don't see them, and your documents are not changed:
 
 ```xml
 <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
@@ -460,7 +460,7 @@ Use `<xsl:strip-space>` to remove whitespace-only text nodes from specified elem
 
 The `elements` attribute accepts:
 - `*` - matches all elements
-- `name` - matches elements with the specified local name
+- `name` - matches elements with the specified name, in no namespace or in the one of `xpath-default-namespace`
 - `prefix:*` - matches all elements in a namespace
 - `prefix:name` - matches a specific element in a namespace
 - Multiple patterns separated by whitespace (e.g., `"book chapter section"`)
@@ -481,10 +481,11 @@ Use `<xsl:preserve-space>` to preserve whitespace in specific elements, overridi
 
 #### Precedence Rules
 
-1. `xml:space="preserve"` attribute on an element takes highest precedence
-2. `xsl:preserve-space` overrides `xsl:strip-space` for matching elements
-3. `xsl:strip-space` applies to remaining matches
-4. By default (no declarations), whitespace is preserved
+1. The closest `xml:space="preserve"` attribute takes highest precedence
+2. A declaration of the main stylesheet is before those of the stylesheets it imports
+3. A name is before `prefix:*`, which is before `*`
+4. If there is still more than one match, the last declaration applies
+5. By default (no declarations), whitespace is preserved
 
 #### Whitespace in the output
 
@@ -577,6 +578,11 @@ After version 6.2.0:
 - In XPath expressions and match patterns, names without a prefix only match elements and attributes in no namespace, as the standard requires. Before, `item` also matched `p:item`, and items in a default namespace, `<item xmlns="...">`. If a stylesheet no longer finds the elements of a document, give their namespace in `<xsl:stylesheet xpath-default-namespace="...">`, or use a prefix. Elements of HTML documents converted with `domDocumentToXDocument()` are still found without a prefix.
 - In match patterns, attribute names with a prefix, such as `@p:id`, are compared by namespace. Before, the prefix was ignored. `<xsl:number>` also compares names by namespace.
 - `xpath-default-namespace` is supported. Before, it was ignored.
+- `<xsl:apply-templates select="@id"/>` writes the value of the attribute if no template matches it, as the standard requires. Before, it wrote nothing. To keep that, add `<xsl:template match="@*"/>`. Documents without a template, as in `<xsl:apply-templates select="document('a.xml')"/>`, are also processed.
+- `<xsl:strip-space>` removes whitespace before the transformation, from the source document and from the ones loaded with `document()`, `doc()` and `collection()`. So `count(text())`, `position()` and `string()` no longer see it. Before, it was only left out of the output. The documents that you give to `xsltProcess()` are not changed.
+- `<xsl:strip-space>` doesn't apply to the content of variables, and a prefix that is not declared in it is an error. A name is chosen before a wildcard: with `<xsl:strip-space elements="p"/>` and `<xsl:preserve-space elements="*"/>`, whitespace in `p` is stripped.
+- The `stripSpacePatterns` and `preserveSpacePatterns` properties of `Xslt` were removed. Use `<xsl:strip-space>` and `<xsl:preserve-space>` in the stylesheet.
+- No-break spaces are not whitespace: `<td>&#160;</td>` in a stylesheet writes the space. Before, it was removed.
 
 #### Version 2
 
