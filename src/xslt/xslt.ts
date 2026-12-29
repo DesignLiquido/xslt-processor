@@ -5,6 +5,7 @@
 //
 // Original author: Steffen Meschkat <mesch@google.com>
 
+import { convertToSequenceType } from './sequence-type';
 import { Task, runTask } from './task';
 import { createWhitespaceStripper, isWhitespaceText, WhitespaceRule } from './whitespace';
 import {
@@ -540,6 +541,9 @@ export class Xslt {
                     break;
                 case 'apply-templates':
                     yield this.xsltApplyTemplates(context, template, output);
+                    break;
+                case 'assert':
+                    yield this.xsltAssert(context, template);
                     break;
                 case 'analyze-string':
                     yield this.xsltAnalyzeString(context, template, output);
@@ -2123,6 +2127,10 @@ export class Xslt {
                 return;
             }
             parameters = iteration.parameters;
+            for (const paramElement of paramElements) {
+                const name = xmlGetAttribute(paramElement, 'name');
+                parameters.set(name, this.convertValue(parameters.get(name), paramElement, context, 'XTTE0590'));
+            }
         }
 
         if (onCompletion) {
@@ -3670,10 +3678,7 @@ export class Xslt {
      */
     protected *xsltMessage(context: ExprContext, template: XNode): Task {
         // The message is the value of `select`, since XSLT 2.0, followed by the content.
-        const select = this.isXslt10(context) ? null : xmlGetAttribute(template, 'select');
-        const documentFragment = domCreateDocumentFragment(this.outputDocument);
-        yield this.xsltChildNodes(context, template, documentFragment);
-        const messageText = (select ? this.evaluateSelectText(context, select) : '') + xmlValue(documentFragment);
+        const messageText = yield this.evaluateMessage(context, template);
 
         // Check the terminate attribute
         const terminate = xmlGetAttribute(template, 'terminate') || 'no';
@@ -3683,8 +3688,60 @@ export class Xslt {
 
         // If terminate="yes", stop processing by throwing an error
         if (terminate === 'yes') {
-            throw new Error(`xsl:message terminated: ${messageText}`);
+            throw this.createMessageError(context, template, 'XTMM9000', `xsl:message terminated: ${messageText}`);
         }
+    }
+
+    /**
+     * Implements `xsl:assert` (XSLT 3.0 section 23.2): stops the transformation if the value of
+     * its `test` attribute is false, or can't be computed.
+     * @param context The Expression Context.
+     * @param template The `<xsl:assert>` node.
+     */
+    protected *xsltAssert(context: ExprContext, template: XNode): Task {
+        const test = xmlGetAttribute(template, 'test');
+        if (!test) {
+            throw new XPathDynamicError('XTSE0010', `<${template.nodeName}> requires a test attribute.`);
+        }
+
+        let failure = '';
+        try {
+            if (this.xPath.xPathEval(test, context).booleanValue()) {
+                return;
+            }
+        } catch (error) {
+            // A static error is a mistake in the expression, not a failed assertion
+            if (/^XPST/.test(error?.code)) {
+                throw error;
+            }
+            failure = ` (${error?.message ?? error})`;
+        }
+
+        const message = (yield this.evaluateMessage(context, template)) || test;
+        throw this.createMessageError(context, template, 'XTMM9001', `xsl:assert failed: ${message}${failure}`);
+    }
+
+    /** Evaluates the text of `xsl:message` or `xsl:assert`. */
+    private *evaluateMessage(context: ExprContext, template: XNode): Task<string> {
+        const select = this.isXslt10(context) ? null : xmlGetAttribute(template, 'select');
+        const documentFragment = domCreateDocumentFragment(this.outputDocument);
+        yield this.xsltChildNodes(context, template, documentFragment);
+        return (select ? this.evaluateSelectText(context, select) : '') + xmlValue(documentFragment);
+    }
+
+    /**
+     * Creates the error of `xsl:message` or `xsl:assert`, with the code in its `error-code`
+     * attribute, which `xsl:catch` can use.
+     */
+    private createMessageError(context: ExprContext, template: XNode, defaultCode: string, message: string): Error {
+        const errorCode = this.evaluateOptionalAttribute(template, 'error-code', context)?.trim();
+        const [, uri, prefix, name] = /^(?:Q\{([^}]*)\}|([^:]+):)?([^:]+)$/.exec(errorCode ?? '') ?? [];
+        const error = new XPathDynamicError(name ?? defaultCode, message);
+        if (name) {
+            const namespaceUri = uri ?? (prefix ? this.resolveNamespaceUriForPrefix(template, prefix) : '');
+            return Object.assign(error, namespaceUri === null ? {} : { namespaceUri });
+        }
+        return error;
     }
 
     /**
@@ -5163,36 +5220,52 @@ export class Xslt {
     }
 
     /**
-     * Coerce a NodeValue to a specific type based on the 'as' attribute.
-     *
-     * @param value The value to coerce.
-     * @param type The target type (e.g., "xs:integer", "xs:string", "xs:boolean").
-     * @returns The coerced value.
+     * Converts a value to the type in the `as` attribute of an element, if it has one.
+     * @param items The items of the value.
+     * @param element The element, such as `xsl:variable`.
+     * @param context The expression context.
+     * @param errorCode The code of the error for a value that isn't of the type.
      */
-    protected coerceToType(value: NodeValue, type: string): NodeValue {
-        const normalizedType = type.replace(/^xs:/, '').toLowerCase();
-
-        switch (normalizedType) {
-            case 'integer':
-            case 'int':
-            case 'double':
-            case 'decimal':
-            case 'number':
-                // Convert to number
-                return new NumberValue(value.numberValue());
-
-            case 'string':
-                // Convert to string
-                return new StringValue(value.stringValue());
-
-            case 'boolean':
-                // Convert to boolean
-                return new BooleanValue(value.booleanValue());
-
-            default:
-                // For unknown types or node-set types, return as-is
-                return value;
+    private convertToDeclaredType(items: any[], element: XNode, context: ExprContext, errorCode: string): any[] {
+        const type = xmlGetAttribute(element, 'as');
+        if (!type) {
+            return items;
         }
+
+        return convertToSequenceType(items, type, {
+            createContext: () => {
+                const typeContext = context.clone();
+                typeContext.instruction = element;
+                return typeContext;
+            },
+            cast: (value, atomicType, typeContext) => {
+                typeContext.setVariable('value', this.xPath.toNodeValue(value));
+                return this.xPath.xPathEvalSequence(`$value cast as ${atomicType}`, typeContext)[0];
+            },
+            createError: (reason) => {
+                const name = xmlGetAttribute(element, 'name');
+                return new XPathDynamicError(
+                    errorCode,
+                    `The value of <${element.nodeName} name="${name}"> must be of type ${type.trim()}, but ${reason}.`
+                );
+            }
+        });
+    }
+
+    /** Converts a value that was already computed, such as one given to a parameter. */
+    private convertValue(value: NodeValue, element: XNode, context: ExprContext, errorCode: string): NodeValue {
+        if (!this.hasDeclaredType(element, context)) {
+            return value;
+        }
+        const items = value instanceof NodeSetValue
+            ? value.nodeSetValue().map(unwrapItem)
+            : [(value as any).value];
+        return this.xPath.toNodeValue(this.convertToDeclaredType(items, element, context, errorCode));
+    }
+
+    /** Whether an element has an `as` attribute, which XSLT 1.0 doesn't have. */
+    private hasDeclaredType(element: XNode, context: ExprContext): boolean {
+        return !!xmlGetAttribute(element, 'as') && !this.isXslt10(context);
     }
 
     /**
@@ -5252,13 +5325,11 @@ export class Xslt {
             if (paramName) {
                 if (i < args.length) {
                     // Use provided argument
-                    const paramType = xmlGetAttribute(params[i], 'as');
-                    let paramValue = this.toNodeValue(args[i]);
-                    if (paramType) {
-                        paramValue = this.coerceToType(paramValue, paramType);
-                    }
-
-                    functionContext.setVariable(paramName, paramValue);
+                    const value = this.toNodeValue(args[i]);
+                    functionContext.setVariable(
+                        paramName,
+                        this.convertValue(value, params[i], functionContext, 'XTTE0790')
+                    );
                 } else {
                     // Use default value from parameter definition if available
                     const selectExpr = xmlGetAttribute(params[i], 'select');
@@ -5294,33 +5365,8 @@ export class Xslt {
             items = this.takeItems(fragment);
         }
 
-        items = this.atomizeResult(items, xmlGetAttribute(functionDef, 'as'), functionContext);
+        items = this.convertToDeclaredType(items, functionDef, functionContext, 'XTTE0780');
         return items.length === 1 && !(items[0] instanceof XNode) ? items[0] : items;
-    }
-
-    /**
-     * Converts the nodes that a function gives to the atomic type in its `as` attribute, if it
-     * has one. Other values are not converted.
-     */
-    private atomizeResult(items: any[], type: string | null, context: ExprContext): any[] {
-        const [, atomicType] = /^\s*(xs:[\w-]+)\s*[?*+]?\s*$/.exec(type ?? '') ?? [];
-        if (!atomicType || !items.some((item) => item instanceof XNode)) {
-            return items;
-        }
-
-        const isUntyped = atomicType === 'xs:anyAtomicType' || atomicType === 'xs:untypedAtomic';
-        return items.map((item) => {
-            if (!(item instanceof XNode)) {
-                return item;
-            }
-            const text = xmlValue(item);
-            if (isUntyped) {
-                return text;
-            }
-            const castContext = context.clone();
-            castContext.setVariable('value', new StringValue(text));
-            return this.xPath.xPathEvalSequence(`$value cast as ${atomicType}`, castContext)[0];
-        });
     }
 
     /**
@@ -5529,7 +5575,12 @@ export class Xslt {
             if (isRequired && !passed) {
                 throw new Error(`XTDE0700: The template requires the parameter "${name}", which was not given.`);
             }
-            context.setVariable(name, passed ?? (yield this.computeVariable(context, template)));
+            context.setVariable(
+                name,
+                passed
+                    ? this.convertValue(passed, template, context, 'XTTE0590')
+                    : yield this.computeVariable(context, template)
+            );
             return;
         }
 
@@ -5537,10 +5588,13 @@ export class Xslt {
             throw new Error(`XTDE0050: The stylesheet requires the parameter "${name}", which was not given.`);
         }
 
-        const value = yield this.computeVariable(context, template);
-        if (override || !context.getVariable(name)) {
-            context.setVariable(name, value);
-        }
+        const given = override ? null : context.getVariable(name);
+        context.setVariable(
+            name,
+            given
+                ? this.convertValue(given, template, context, 'XTTE0590')
+                : yield this.computeVariable(context, template)
+        );
     }
 
     /**
@@ -5566,26 +5620,45 @@ export class Xslt {
         const name = xmlGetAttribute(template, 'name');
         const select = xmlGetAttribute(template, 'select');
 
+        const hasType = this.hasDeclaredType(template, context);
+        const isParameter = this.isXsltElement(template, 'param');
+        const typeError = isParameter ? 'XTTE0600' : 'XTTE0570';
         const nonAttributeChildren = template.childNodes.filter((n) => n.nodeType !== DOM_ATTRIBUTE_NODE);
         if (nonAttributeChildren.length > 0) {
+            if (hasType) {
+                // With `as`, the value is the sequence that the content gives
+                const sequence = this.createSequenceFragment();
+                yield this.xsltChildNodes(context, template, sequence);
+                return this.xPath.toNodeValue(
+                    this.convertToDeclaredType(this.takeItems(sequence), template, context, typeError)
+                );
+            }
+            // Without `as`, it is a document (XSLT 2.0 section 9.3)
             const fragment = domCreateDocumentFragment(template.ownerDocument);
             yield this.xsltChildNodes(context, template, fragment);
-            // Without `as`, the value is always a document (XSLT 3.0 section 9.3)
-            if (xmlGetAttribute(template, 'as')) {
-                if (this.getItems(fragment).some((item) => this.isMapOrArray(item))) {
-                    return this.xPath.toNodeValue(this.takeItems(fragment));
-                }
-            }
             return new NodeSetValue([fragment]);
         }
         if (select) {
-            return this.xPath.xPathEval(select, context);
+            return hasType
+                ? this.xPath.toNodeValue(this.convertToDeclaredType(
+                    this.xPath.xPathEvalSequence(select, context),
+                    template,
+                    context,
+                    typeError
+                ))
+                : this.xPath.xPathEval(select, context);
         }
         if (!this.isXsltElement(template, 'with-param') && !this.isXsltElement(template.parentNode, 'iterate')) {
             const filteredParameter = this.options.parameters.filter((p) => p.name === name);
             if (filteredParameter.length > 0) {
-                return this.toNodeValue(filteredParameter[0].value);
+                return this.convertValue(this.toNodeValue(filteredParameter[0].value), template, context, 'XTTE0590');
             }
+        }
+        if (hasType) {
+            // The default value is an empty sequence. A parameter whose type doesn't allow it is required.
+            return this.xPath.toNodeValue(
+                this.convertToDeclaredType([], template, context, isParameter ? 'XTDE0610' : typeError)
+            );
         }
         return new StringValue('');
     }

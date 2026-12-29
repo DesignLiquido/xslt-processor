@@ -445,6 +445,18 @@ With a `name` attribute, the declaration applies to the templates of that mode. 
 
 ---
 
+### xsl:assert ✅
+
+Stops the transformation if a condition is false, or can't be computed. Assertions are always checked: there is no option to turn them off.
+
+```xml
+<xsl:assert test="@price ge 0" error-code="my:price">The price of <xsl:value-of select="@id"/> is negative</xsl:assert>
+```
+
+The message is in the content or in `select`. `xsl:catch` finds the error by its `error-code`, or `err:XTMM9001` without one. `<xsl:message terminate="yes">` also has `error-code`, which is `err:XTMM9000` by default.
+
+---
+
 ### xsl:map / xsl:map-entry ✅
 
 `xsl:map` joins the maps that its content gives, usually with `xsl:map-entry`, into one. The value of an entry is in `select` or in its content.
