@@ -163,6 +163,12 @@ export class ExprContext {
     root: XNode;
     decimalFormatSettings: XsltDecimalFormatSettings;
 
+    /**
+     * Finds an `xsl:decimal-format` as seen from an instruction of the stylesheet.
+     * An empty name is the one of the default format.
+     */
+    findDecimalFormat?: (instruction: XNode, name: string) => XsltDecimalFormatSettings | undefined;
+
     inApplyTemplates: boolean;
     baseTemplateMatched: boolean;
 
@@ -258,6 +264,7 @@ export class ExprContext {
         this.ignoreAttributesWithoutValue = opt_ignoreAttributesWithoutValue || false;
         this.returnOnFirstMatch = opt_returnOnFirstMatch || false;
         this.ignoreNonElementNodesForNTA = opt_ignoreNonElementNodesForNTA || false;
+        this.findDecimalFormat = opt_parent?.findDecimalFormat;
         this.inApplyTemplates = false;
         this.baseTemplateMatched = false;
         this.warningsCallback = opt_warningsCallback ?? opt_parent?.warningsCallback;
