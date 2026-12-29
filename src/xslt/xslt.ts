@@ -3700,66 +3700,54 @@ export class Xslt {
     }
 
     /**
-     * Gets all nodes preceding the given node in document order.
+     * Gets the nodes that precede the given node in document order, including its ancestors,
+     * as `level="any"` of `xsl:number` requires (XSLT 1.0 section 7.7). Attributes are left out.
      * @param node The reference node.
-     * @param fromPattern Optional pattern to define counting boundary.
-     * @returns Array of preceding nodes.
+     * @param fromPattern Optional pattern to define counting boundary. The nodes up to the
+     *                    closest match, and the match itself, are left out.
+     * @returns Array of preceding nodes, closest first.
      */
     protected getAllPrecedingNodes(node: XNode, fromPattern: string | null = null): XNode[] {
         const result: XNode[] = [];
 
-        // Get preceding siblings
-        let sibling = node.previousSibling;
-        while (sibling) {
-            // Check if we've hit the from boundary
-            if (fromPattern && this.nodeMatchesPattern(sibling, fromPattern)) {
-                // Include descendants after the from boundary element
-                this.collectDescendants(sibling, result);
-                return result;
+        let current = this.getPreviousNode(node);
+        while (current) {
+            if (fromPattern && this.nodeMatchesPattern(current, fromPattern)) {
+                break;
             }
-            result.push(sibling);
-            // Add descendants of preceding siblings
-            this.collectDescendants(sibling, result);
-            sibling = sibling.previousSibling;
-        }
-
-        // Get ancestors' preceding siblings
-        let parent = node.parentNode;
-        while (parent) {
-            // Check if parent matches from pattern (stop here)
-            if (fromPattern && this.nodeMatchesPattern(parent, fromPattern)) {
-                return result;
-            }
-
-            let parentSibling = parent.previousSibling;
-            while (parentSibling) {
-                // Check if we've hit the from boundary
-                if (fromPattern && this.nodeMatchesPattern(parentSibling, fromPattern)) {
-                    this.collectDescendants(parentSibling, result);
-                    return result;
-                }
-                result.push(parentSibling);
-                this.collectDescendants(parentSibling, result);
-                parentSibling = parentSibling.previousSibling;
-            }
-            parent = parent.parentNode;
+            result.push(current);
+            current = this.getPreviousNode(current);
         }
 
         return result;
     }
 
     /**
-     * Collects all descendant nodes of a given node.
-     * @param node The parent node.
-     * @param result The array to collect into.
+     * Gets the node right before the given node in document order, without attributes.
+     * @param node The reference node.
+     * @returns The previous node, or null for the first one.
      */
-    protected collectDescendants(node: XNode, result: XNode[]): void {
-        for (const child of node.childNodes) {
-            if (child.nodeType === DOM_ELEMENT_NODE) {
-                result.push(child);
-                this.collectDescendants(child, result);
+    protected getPreviousNode(node: XNode): XNode | null {
+        // The attributes of an element are kept among its children.
+        const skipAttributes = (candidate: XNode | null) => {
+            while (candidate && candidate.nodeType === DOM_ATTRIBUTE_NODE) {
+                candidate = candidate.previousSibling;
             }
+            return candidate;
+        };
+
+        let previous = node.nodeType === DOM_ATTRIBUTE_NODE ? null : skipAttributes(node.previousSibling);
+        if (!previous) {
+            return node.parentNode;
         }
+
+        // The last descendant of the previous sibling
+        let lastChild = skipAttributes(previous.lastChild);
+        while (lastChild) {
+            previous = lastChild;
+            lastChild = skipAttributes(previous.lastChild);
+        }
+        return previous;
     }
 
     /**

@@ -341,6 +341,34 @@ describe('xsl:number', () => {
         assert.ok(outXmlString.includes('>5:'), 'Should have para 5');
     });
 
+    it('Number with level="any" counts ancestors, and nodes of any type', async () => {
+        const xmlString =
+            '<doc><s id="a"><p/><!--x--><s id="b"><p/><s id="c"/></s></s><s id="d"><!--y--><p/></s></doc>';
+
+        const numberAll = async (select: string, attributes: string) => {
+            const xsltString = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+    <xsl:output method="text"/>
+    <xsl:template match="/">
+        <xsl:for-each select="${select}"><xsl:number level="any" ${attributes}/>,</xsl:for-each>
+    </xsl:template>
+</xsl:stylesheet>`;
+            const xmlParser = new XmlParser();
+            const output = await new Xslt().xsltProcess(xmlParser.xmlParse(xmlString), xmlParser.xmlParse(xsltString));
+            return output.trim();
+        };
+
+        // Sections inside sections: the ancestors count too.
+        assert.equal(await numberAll("//s[@id='c']", ''), '3,');
+        assert.equal(await numberAll("//s[@id='d']", ''), '4,');
+        assert.equal(await numberAll('//p', 'count="s"'), '1,2,4,');
+        assert.equal(await numberAll("//s[@id='c']/@id", 'count="s"'), '3,');
+        // Comments inside previous sections
+        assert.equal(await numberAll('//comment()', ''), '1,2,');
+        // The count starts again after the closest boundary, at any depth.
+        assert.equal(await numberAll('//p', 'from="s"'), '1,1,1,');
+        assert.equal(await numberAll("//s[@id='d']", 'count="p" from="comment()"'), '1,');
+    });
+
     it('Number adds no text when no node matches count (level="single" and "multiple")', async () => {
         const xmlString = '<root><item/></root>';
         const xsltString = `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
