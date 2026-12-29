@@ -36,7 +36,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### XPath 2.0 operators
 
 - [ ] Node comparisons `<<` and `>>`.
-- [ ] `instance of` and `treat as` don't parse with the types of nodes, such as `element()` and `node()`.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
 - [ ] An element name that is an XPath keyword does not parse at the start of a path, as in `to/x` and `/map`. After another step, as in `a/to`, it does.
 - [ ] Name tests with any namespace, such as `*:name`.
