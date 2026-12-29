@@ -2,7 +2,7 @@ import { ExprContext } from "../expr-context";
 import { XNode } from "../../dom";
 import { XPathContext, XPathResult, createContext } from "../lib/src/context";
 import { XPathNode } from "../lib/src/node";
-import { XPathDynamicError } from "../lib/src/errors";
+import { XPathDynamicError, typeMismatch } from "../lib/src/errors";
 import { ItemNode, atomicToString } from "../item-node";
 import { NodeSetValue } from "../values/node-set-value";
 import { StringValue } from "../values/string-value";
@@ -20,7 +20,7 @@ import { xmlValue } from "../../dom";
 import { isFunctionAvailable as isLibraryFunctionAvailable } from "../lib/src/expressions/function-call-expression";
 import { resolveUri as resolveUriFunction } from "../lib/src/functions/uri-functions";
 import { indexElementsById, indexReferencesById, XDocumentType } from "../../dom/document-type";
-import { DOM_DOCUMENT_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
+import { DOM_DOCUMENT_FRAGMENT_NODE, DOM_DOCUMENT_NODE, DOM_NAMESPACE_NODE, DOM_TEXT_NODE, DOM_ELEMENT_NODE, DOM_ATTRIBUTE_NODE, DOM_COMMENT_NODE, DOM_PROCESSING_INSTRUCTION_NODE } from "../../constants";
 import { XsltDecimalFormatSettings } from "../../xslt/types";
 import { resolveUri } from "../../xslt/uri";
 
@@ -63,6 +63,8 @@ const XSLT_FUNCTION_ARITIES: { [name: string]: [number, number] } = {
     'unparsed-text': [1, 2],
     'unparsed-text-available': [1, 2],
     'static-base-uri': [0, 0],
+    'base-uri': [0, 1],
+    'document-uri': [0, 1],
     'resolve-uri': [1, 2],
     'unparsed-entity-uri': [1, 1]
 };
@@ -571,6 +573,16 @@ export class NodeConverter {
             context
         );
 
+        // base-uri() and document-uri() functions (XPath 2.0)
+        functions['base-uri'] = (context: XPathContext, node?: any) => {
+            const argument = this.getNodeArgument('base-uri', context, node);
+            return this.getBaseUriOfNode(argument, exprContext) ?? [];
+        };
+        functions['document-uri'] = (context: XPathContext, node?: any) => {
+            const document = this.getNodeArgument('document-uri', context, node);
+            return (document?.nodeType === DOM_DOCUMENT_NODE && this.getDocumentUri(document, exprContext)) || [];
+        };
+
         // type-available() function - XSLT specific (XSLT 2.0 Section 18.1.4)
         // Signature: type-available(context, typeName)
         functions['type-available'] = (_context: XPathContext, typeName: any) => this.isTypeAvailable(
@@ -735,9 +747,11 @@ export class NodeConverter {
      * attributes around it, or undefined if it is not known.
      */
     private getBaseUri(node: XNode | undefined, exprContext: ExprContext): string | undefined {
-        const document = this.documentOf(node, exprContext) as (XNode & { documentUri?: string | null }) | undefined;
-        const isMain = document === exprContext.stylesheetRoot;
-        let uri = (isMain ? exprContext.stylesheetUri : undefined) ?? document?.documentUri ?? undefined;
+        const { instruction } = exprContext;
+        const isTemporary = node && node !== instruction && this.rootOf(node)?.nodeType !== DOM_DOCUMENT_NODE;
+        let uri = isTemporary
+            ? this.getStaticBaseUri(exprContext)
+            : this.getDocumentUri(this.documentOf(node, exprContext), exprContext);
 
         const bases: string[] = [];
         for (let ancestor = node; ancestor; ancestor = ancestor.parentNode) {
@@ -750,6 +764,36 @@ export class NodeConverter {
             uri = resolveUri(base, uri);
         }
         return uri;
+    }
+
+    /** The location of a document, or undefined if it is not known. */
+    private getDocumentUri(document: XNode | undefined, exprContext: ExprContext): string | undefined {
+        const isMain = document === exprContext.stylesheetRoot;
+        const { documentUri } = (document ?? {}) as { documentUri?: string | null };
+        return (isMain ? exprContext.stylesheetUri : undefined) ?? documentUri ?? undefined;
+    }
+
+    /** The result of `base-uri()`. Namespace nodes, and attributes and text outside a tree, have none. */
+    private getBaseUriOfNode(node: XNode | null, exprContext: ExprContext): string | undefined {
+        const canBeRoot = [DOM_DOCUMENT_NODE, DOM_DOCUMENT_FRAGMENT_NODE, DOM_ELEMENT_NODE].includes(node?.nodeType);
+        const hasBaseUri = node && node.nodeType !== DOM_NAMESPACE_NODE && (canBeRoot || node.parentNode);
+        return hasBaseUri ? this.getBaseUri(node, exprContext) : undefined;
+    }
+
+    /**
+     * Gives the node that a function receives, or the context node if there is no argument.
+     * @returns The node, or null for an empty sequence.
+     */
+    private getNodeArgument(functionName: string, context: XPathContext, argument?: any): XNode | null {
+        const value = argument === undefined ? context.node ?? context.contextItem : argument;
+        const item = Array.isArray(value) ? value[0] : value;
+        if (item === undefined && Array.isArray(argument)) {
+            return null;
+        }
+        if (item === null || typeof item !== 'object' || typeof item.nodeType !== 'number') {
+            throw typeMismatch('a node', typeof item, `${functionName}()`);
+        }
+        return item;
     }
 
     /** Whether there is a schema type with a name, as in `xs:integer`, for expressions to use. */

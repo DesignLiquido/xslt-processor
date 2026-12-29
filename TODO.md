@@ -14,6 +14,8 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 1.0 and source documents
 
+- [ ] Name tests without a prefix also match names in a namespace: `e` finds `p:e`, and `@h` finds `@p:h`.
+- [ ] The `xml` prefix is not declared for expressions, so `@xml:lang` and `@xml:base` find nothing.
 - [ ] Only the internal DTD subset is read. External subsets, external entities and parameter entities are not used.
 
 ## XSLT 2.0
@@ -43,7 +45,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 These are incomplete:
 
-- [ ] `base-uri()` and `document-uri()` don't know the location of a document, such as the URI given to `documentLoader`, so they give nothing.
 - [ ] `format-date()`, `format-time()` and `format-dateTime()` write ordinals and numbers in words only in English, and ignore their last argument, the place.
 - [ ] Values of nodes without a type (`xs:untypedAtomic`) can't be told apart from strings once they are atomized, as in `data(@x)`. So `max()` and `min()` compare strings as numbers if all of them are numbers: `max(('9', '10'))` gives `10`, not `9`, and `sum()` and `avg()` accept such strings.
 

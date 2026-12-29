@@ -476,7 +476,7 @@ describe('QNames and namespaces in scope', () => {
     });
 });
 
-describe('URIs of document(), doc() and collection()', () => {
+describe('URIs of documents and nodes', () => {
     const base = 'https://example.com/styles';
     const documents: { [uri: string]: string } = {
         [`${base}/a.xml`]: '<d n="main"><ref>b.xml</ref></d>',
@@ -491,7 +491,7 @@ describe('URIs of document(), doc() and collection()', () => {
     };
     const loadDocument = (uri: string) => (documents[uri] ? new XmlParser().xmlParse(documents[uri]) : null);
     const stylesheet = (content: string) =>
-        `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${content}</xsl:stylesheet>`;
+        `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:fn="http://www.w3.org/2005/xpath-functions">${content}</xsl:stylesheet>`;
     const run = async (content: string, options = {}, imported = '', documentUri = 'https://example.com/data/r.xml') => {
         const xmlParser = new XmlParser();
         return new Xslt({
@@ -566,5 +566,44 @@ describe('URIs of document(), doc() and collection()', () => {
         const collectionLoader = jest.fn((): any[] => []);
         await valueOf("count(collection('c')), count(collection()), count(collection('sub/../c'))", { collectionLoader });
         expect(collectionLoader.mock.calls).toEqual([[`${base}/c`], [undefined]]);
+    });
+
+    it.each([
+        // The source document
+        ['base-uri(/)', 'https://example.com/data/r.xml'],
+        ['base-uri()', 'https://example.com/data/r.xml'],
+        ['/r/u[1]/base-uri()', 'https://example.com/data/r.xml'],
+        ['/r/u[3]/base-uri()', 'https://example.com/data/other/'],
+        ['base-uri(/r/u[3]/text()), base-uri(/r/u[3]/@*)', 'https://example.com/data/other/|https://example.com/data/other/'],
+        ['document-uri(/)', 'https://example.com/data/r.xml'],
+        ['fn:document-uri(/)', 'https://example.com/data/r.xml'],
+        ['count(document-uri(/r))', '0'],
+        ['count(base-uri(())), count(document-uri(()))', '0|0'],
+        ['count(base-uri(/r/namespace::xml))', '0'],
+        // Loaded documents, and the stylesheet
+        ["base-uri(doc('a.xml')/d)", `${base}/a.xml`],
+        ["document-uri(doc('sub/../a.xml'))", `${base}/a.xml`],
+        ["doc(document-uri(doc('a.xml'))) is doc('a.xml')", 'true'],
+        ["document-uri(document(''))", `${base}/main.xsl`],
+        ["function-available('base-uri', 0), function-available('document-uri', 1)", 'true|true'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await valueOf(expression)).toBe(expected);
+    });
+
+    it('base-uri() and document-uri() give nothing if the location is not known', async () => {
+        const expression = "count(base-uri(/r)), count(document-uri(/)), count(base-uri(document('')))";
+        expect(await valueOf(expression, { stylesheetUri: undefined }, null as any)).toBe('0|0|0');
+    });
+
+    it('base-uri() of a temporary tree is the one of the stylesheet, and document-uri() gives nothing', async () => {
+        const read = '<xsl:variable name="v"><u/><u xml:base="x/"/></xsl:variable>' +
+            '<xsl:value-of select="$v/u/base-uri(), count(document-uri($v))"/>';
+        expect(await run(read)).toBe(`${base}/main.xsl ${base}/x/ 0`);
+        expect(await run(`<a xml:base="sub/">${read}</a>`)).toBe(`${base}/sub/ ${base}/sub/x/ 0`);
+    });
+
+    it.each(['base-uri', 'document-uri'])('%s() fails with an item that is not a node', async (name) => {
+        await expect(valueOf(`${name}('a')`)).rejects.toThrow('XPTY0004');
+        await expect(run(`<xsl:for-each select="1"><xsl:value-of select="${name}()"/></xsl:for-each>`)).rejects.toThrow('XPTY0004');
     });
 });

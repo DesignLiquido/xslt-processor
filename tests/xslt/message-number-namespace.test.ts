@@ -1186,3 +1186,5 @@ describe('Modes and Multiple Template Sets', () => {
 
         const outXmlString = await xsltClass.xsltProcess(xml, xslt);
         assert.equal(outXmlString, '<result>AB</result>');
+    });
+});
