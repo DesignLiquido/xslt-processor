@@ -13,7 +13,7 @@ import {
     HTML_VOID_ELEMENTS
 } from '../constants';
 import { domGetAttributeValue } from './functions';
-import { XNode } from './xnode';
+import { XNode, isNamespaceDeclaration } from './xnode';
 import { XDocument } from './xdocument';
 import { XmlOutputOptions } from './xml-output-options';
 import { getEncodingRepertoire } from './output-encoding';
@@ -793,14 +793,14 @@ function nodeToJsonObject(node: XNode): any {
     if (nodeType === DOM_ELEMENT_NODE) {
         const obj: any = {};
         const element = node as any;
-        const hasAttributes = element.attributes && element.attributes.length > 0;
+        const attributes = node.childNodes.filter(
+            (child) => child.nodeType === DOM_ATTRIBUTE_NODE && !isNamespaceDeclaration(child)
+        );
+        const hasAttributes = attributes.length > 0;
 
         // Add attributes with @ prefix
-        if (hasAttributes) {
-            for (let i = 0; i < element.attributes.length; i++) {
-                const attr = element.attributes[i];
-                obj['@' + attr.nodeName] = attr.nodeValue;
-            }
+        for (const attribute of attributes) {
+            obj['@' + attribute.nodeName] = attribute.nodeValue;
         }
 
         // Process child nodes

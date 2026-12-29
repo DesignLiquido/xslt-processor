@@ -182,6 +182,17 @@ describe('XPath 1.0 core', () => {
         });
     });
 
+    describe('attribute axis', () => {
+        it.each([
+            ['count(/*/@*)', '1'],
+            ['count(//@*)', '2'],
+            ['name(/*/@*)', 'a'],
+            ['count(/*/attribute::node())', '1']
+        ])('has no namespace declarations: %s', async (expression, expected) => {
+            expect(await valueIn('<r xmlns="urn:d" xmlns:q="urn:q" a="1"><e b="2"/></r>', expression)).toBe(expected);
+        });
+    });
+
     describe('comparisons', () => {
         it('uses the value of comments and processing instructions', async () => {
             const document = '<r><!--c--><?p d?></r>';

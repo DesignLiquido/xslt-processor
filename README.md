@@ -584,6 +584,8 @@ After version 6.2.0:
 - The `stripSpacePatterns` and `preserveSpacePatterns` properties of `Xslt` were removed. Use `<xsl:strip-space>` and `<xsl:preserve-space>` in the stylesheet.
 - `<xsl:mode on-no-match="...">` is supported. Before, it was ignored, and the text of nodes without a template was copied.
 - `<xsl:copy>` copies the namespace declarations of the element, as the standard requires, unless it has `copy-namespaces="no"`, which `<xsl:copy-of>` also supports. Before, it only copied the one that the name of the element uses.
+- `@*` doesn't include namespace declarations, such as `xmlns:p="..."`, as the standard requires. To read them, use the `namespace` axis, as in `namespace::p`.
+- With `outputMethod: 'json'`, the attributes of elements are written, prefixed with `@`. Before, they were left out. So an element with attributes and text is an object with a `#text` property, not a string.
 - In `<xsl:iterate>`, `position()` and `last()` are the position of the item and the number of items. Before, both were always 1.
 - `<xsl:next-iteration>` must be the last instruction of `<xsl:iterate>`, or of an `<xsl:if>`, `<xsl:choose>` or `<xsl:try>` inside it, and can only have the parameters that `<xsl:iterate>` declares. Anything else is an error, as the standard requires.
 - No-break spaces are not whitespace: `<td>&#160;</td>` in a stylesheet writes the space. Before, it was removed.
