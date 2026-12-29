@@ -311,6 +311,23 @@ Parameters are passed with `xsl:with-param`. Inside `xsl:for-each` and other ins
 
 ---
 
+## Default Namespace of Names ✅
+
+`xpath-default-namespace` gives the namespace of the element names without a prefix in expressions and patterns. It applies to the element that has it and to its descendants. On a literal result element, write it as `xsl:xpath-default-namespace`.
+
+```xml
+<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+                xpath-default-namespace="http://www.w3.org/2005/Atom">
+  <xsl:template match="feed">
+    <xsl:value-of select="entry/title"/>
+  </xsl:template>
+</xsl:stylesheet>
+```
+
+It doesn't apply to attributes, whose names without a prefix are in no namespace, nor to the elements that the stylesheet writes.
+
+---
+
 ## XPath 2.0 Functions Reference
 
 ### Type Constructor Functions ✅

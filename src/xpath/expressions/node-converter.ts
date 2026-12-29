@@ -4,6 +4,7 @@ import { XPathContext, XPathResult, createContext } from "../lib/src/context";
 import { XPathNode } from "../lib/src/node";
 import { XPathDynamicError, typeMismatch } from "../lib/src/errors";
 import { ItemNode, atomicToString } from "../item-node";
+import { getDefaultElementNamespace, getNamespacesInScope } from "../namespaces";
 import { NodeSetValue } from "../values/node-set-value";
 import { StringValue } from "../values/string-value";
 import { NumberValue } from "../values/number-value";
@@ -122,7 +123,8 @@ export class NodeConverter {
             nodeList,
             variables: this.convertVariables(exprContext),
             functions: this.createCustomFunctions(exprContext),
-            namespaces: this.getNamespaces(exprContext),
+            namespaces: getNamespacesInScope(exprContext),
+            defaultElementNamespace: getDefaultElementNamespace(exprContext.instruction, exprContext),
             xsltVersion: exprContext.xsltVersion,
             currentDateTime: exprContext.currentDateTime,
             extensions: Object.keys(extensions).length > 0 ? extensions : undefined
@@ -833,37 +835,6 @@ export class NodeConverter {
     }
 
     /**
-     * The namespaces that expressions can use, by prefix: the ones declared around the current
-     * instruction and, if they have other prefixes, the ones of the stylesheet modules.
-     */
-    private getNamespaces(exprContext: ExprContext): { [prefix: string]: string } {
-        return { ...exprContext.knownNamespaces, ...this.getDeclaredNamespaces(exprContext.instruction, exprContext) };
-    }
-
-    /** The namespaces declared in an element of the stylesheet and around it, by prefix. */
-    private getDeclaredNamespaces(element: XNode | null, exprContext: ExprContext): { [prefix: string]: string } {
-        if (element?.nodeType !== DOM_ELEMENT_NODE) {
-            return {};
-        }
-
-        let namespaces = exprContext.declaredNamespaces.get(element);
-        if (!namespaces) {
-            namespaces = this.getDeclaredNamespaces(element.parentNode, exprContext);
-            const declarations = element.childNodes.filter(
-                (node) => node.nodeType === DOM_ATTRIBUTE_NODE && node.nodeName.startsWith('xmlns:')
-            );
-            if (declarations.length > 0) {
-                namespaces = { ...namespaces };
-                for (const declaration of declarations) {
-                    namespaces[declaration.nodeName.slice('xmlns:'.length)] = declaration.nodeValue;
-                }
-            }
-            exprContext.declaredNamespaces.set(element, namespaces);
-        }
-        return namespaces;
-    }
-
-    /**
      * Resolves the prefix of a name in a string, such as `xs:integer` or `Q{uri}name`, by the
      * namespaces declared around the current instruction.
      * @returns The namespace and the local name, or null if the name is not valid or its prefix
@@ -888,7 +859,7 @@ export class NodeConverter {
             }
             return ['', localName];
         }
-        const namespace = this.getNamespaces(exprContext)[prefix];
+        const namespace = getNamespacesInScope(exprContext)[prefix];
         return namespace ? [namespace.trim(), localName] : null;
     }
 

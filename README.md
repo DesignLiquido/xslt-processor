@@ -419,7 +419,7 @@ So far, we have implemented XQuery functions for versions 1.0 and 2.0, but this 
 
 The DOM implementation is minimal so as to support the XSLT processing, and not intended to be complete.
 
-The implementation is all agnostic about namespaces. It just expects XSLT elements to have tags that carry the `xsl:` prefix, but we disregard all namespace declarations for them.
+In XPath expressions and match patterns, a name without a prefix, such as `item`, only matches elements in no namespace. For a document with a default namespace, such as `<feed xmlns="http://www.w3.org/2005/Atom">`, declare a prefix in the stylesheet and use it, as in `atom:feed`, or give the namespace in an `xpath-default-namespace` attribute of `<xsl:stylesheet>`. The attribute is accepted in all versions, but other processors require version 2.0.
 
 [There are a few nonstandard XPath functions](https://github.com/search?q=repo%3ADesignLiquido%2Fxslt-processor%20ext-&type=code).
 
@@ -574,6 +574,9 @@ After version 6.2.0:
 - `document()` loads the document of each item of its first argument, and uses its second argument, the node that relative URIs are resolved against. Before, it only used the first item. `document('')` gives the stylesheet module that has the expression, not always the main one.
 - The `regex` and `flags` attributes of `<xsl:analyze-string>` are attribute value templates, as the standard requires. Double the braces of the regular expression: write `[0-9]{{2}}` instead of `[0-9]{2}`, and `\p{{Lu}}` instead of `\p{Lu}`. There is a warning when they are not doubled.
 - `base-uri()` and `document-uri()` give the location of a document, if it was given to `xmlParse()` or the document was loaded with `documentLoader`, and that of the stylesheet for its own nodes. Before, `document-uri()` gave nothing, and `base-uri()` only gave the value of `xml:base`, without resolving it. An argument that is not a node is an error.
+- In XPath expressions and match patterns, names without a prefix only match elements and attributes in no namespace, as the standard requires. Before, `item` also matched `p:item`, and items in a default namespace, `<item xmlns="...">`. If a stylesheet no longer finds the elements of a document, give their namespace in `<xsl:stylesheet xpath-default-namespace="...">`, or use a prefix. Elements of HTML documents converted with `domDocumentToXDocument()` are still found without a prefix.
+- In match patterns, attribute names with a prefix, such as `@p:id`, are compared by namespace. Before, the prefix was ignored. `<xsl:number>` also compares names by namespace.
+- `xpath-default-namespace` is supported. Before, it was ignored.
 
 #### Version 2
 

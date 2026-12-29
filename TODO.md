@@ -14,8 +14,8 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### XPath 1.0 and source documents
 
-- [ ] Name tests without a prefix also match names in a namespace: `e` finds `p:e`, and `@h` finds `@p:h`.
-- [ ] The `xml` prefix is not declared for expressions, so `@xml:lang` and `@xml:base` find nothing.
+- [ ] The built-in template rule for attributes writes nothing: `<xsl:apply-templates select="@a"/>` should write the value of the attribute.
+- [ ] `xsl:strip-space` only leaves text nodes out of the output. Expressions still find them, as in `count(text())`.
 - [ ] Only the internal DTD subset is read. External subsets, external entities and parameter entities are not used.
 
 ## XSLT 2.0

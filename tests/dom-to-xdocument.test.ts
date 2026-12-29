@@ -217,4 +217,17 @@ describe('domDocumentToXDocument', () => {
         assert.equal(xDoc.doctype.systemId, 'r.dtd');
         assert.deepEqual(xDoc.childNodes.map((n) => n.nodeName), ['r']);
     });
+
+    it('should find the elements of an HTML document without a prefix', async () => {
+        const nativeDoc = new DOMParser().parseFromString('<div class="c"><b>1</b></div>', 'text/html');
+        const stylesheet = new XmlParser().xmlParse(
+            '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/>' +
+            '<xsl:template match="/"><xsl:apply-templates select="//div"/></xsl:template>' +
+            '<xsl:template match="div">[<xsl:value-of select="@class"/>-<xsl:value-of select="b"/>]</xsl:template></xsl:stylesheet>'
+        );
+
+        assert.equal(await new Xslt().xsltProcess(domDocumentToXDocument(nativeDoc), stylesheet), '[c-1]');
+        const div = domDocumentToXDocument(nativeDoc.querySelector('div'));
+        assert.equal(await new Xslt().xsltProcess(div, stylesheet), '[c-1]');
+    });
 });
