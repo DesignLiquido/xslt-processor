@@ -2,6 +2,7 @@ import { XNode } from "../dom/xnode";
 import { DOM_ELEMENT_NODE } from '../constants';
 import { ExprContext, XPath, MatchResolver, Expression, LocationExpr, UnionExpr } from "../xpath";
 import { ItemNode } from "../xpath/item-node";
+import { matchesNamePattern } from "../xpath/namespaces";
 
 import { NodeTestAny, NodeTestComment, NodeTestElementOrAttribute, NodeTestName, NodeTestNC, NodeTestPI, NodeTestText } from "../xpath/node-tests";
 import { TemplatePriorityInterface, TemplateSelectionResultInterface } from "./template-mechanics";
@@ -474,38 +475,10 @@ function nodeMatchesSinglePattern(
         return node.nodeName === '#document';
     }
 
-    // Special case for attribute patterns like "@class", "@*", "@ns:name"
-    if (pattern.startsWith('@')) {
-        // Only attribute nodes (nodeType 2) can match attribute patterns
-        if (node.nodeType !== 2) {
-            return false;
-        }
-        const attrPattern = pattern.substring(1); // Remove '@'
-        if (attrPattern === '*') {
-            // @* matches any attribute
-            return true;
-        }
-        // Match by attribute name (considering local name for namespaced attributes)
-        const attrName = node.localName || node.nodeName;
-        // Handle namespaced patterns like "ns:name" - just compare local names
-        const patternLocalName = attrPattern.includes(':')
-            ? attrPattern.substring(attrPattern.indexOf(':') + 1)
-            : attrPattern;
-        return attrName === patternLocalName || node.nodeName === attrPattern;
-    }
-
-    // For patterns starting with '*' (where axis override doesn't work),
-    // check if the node passes the pattern test directly
-    if (pattern === '*' && node.nodeType === DOM_ELEMENT_NODE) {
-        return true;
-    }
-
-    // For simple element name patterns first (like "section" or "div")
-    // Try matching by element name directly
-    if (!pattern.includes('/') && !pattern.includes('[') && !pattern.startsWith('@')) {
-        if (pattern === node.nodeName || pattern === node.localName) {
-            return true;
-        }
+    // Patterns that only have a name, such as "section", "p:section", "*" or "@class"
+    const matchesName = matchesNamePattern(node, pattern, context);
+    if (matchesName !== undefined) {
+        return matchesName;
     }
 
     // For patterns with '/' (absolute or descendant paths) or '[' (predicates),

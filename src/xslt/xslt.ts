@@ -41,6 +41,7 @@ import {
 } from '../constants';
 
 import { StringValue, NodeSetValue, NodeValue, NumberValue, BooleanValue } from '../xpath/values';
+import { getDefaultElementNamespace, matchesNamePattern } from '../xpath/namespaces';
 import { ItemNode, atomicToString, unwrapItem } from '../xpath/item-node';
 import { XsltDecimalFormatSettings, XsltOptions } from './types';
 import {
@@ -647,7 +648,7 @@ export class Xslt {
                     await this.xsltVariable(context, template, false);
                     break;
                 case 'preserve-space':
-                    this.xsltPreserveSpace(template);
+                    this.xsltPreserveSpace(context, template);
                     break;
                 case 'perform-sort':
                     await this.xsltPerformSort(context, template, output);
@@ -665,7 +666,7 @@ export class Xslt {
                     this.xsltSort(context, template);
                     break;
                 case 'strip-space':
-                    this.xsltStripSpace(template);
+                    this.xsltStripSpace(context, template);
                     break;
                 case 'stylesheet':
                 case 'transform':
@@ -3604,8 +3605,15 @@ export class Xslt {
     protected xsltNumberCount(context: ExprContext, level: string, count: string | null, from: string | null): number[] {
         const currentNode = context.nodeList[context.position];
 
-        // Default count pattern matches nodes with the same name and type as current node
-        const countPattern = count || currentNode.nodeName;
+        // By default, nodes with the same type and name as the current node are counted
+        const isCounted = (node: XNode) => {
+            if (count) {
+                return this.nodeMatchesPattern(node, count, context);
+            }
+            return node.nodeType === currentNode.nodeType &&
+                (node.localName || node.nodeName) === (currentNode.localName || currentNode.nodeName) &&
+                (node.namespaceUri || '') === (currentNode.namespaceUri || '');
+        };
 
         switch (level) {
             case 'single': {
@@ -3613,12 +3621,12 @@ export class Xslt {
                 // If from is specified, stop at the from boundary
                 let node: XNode | null = currentNode;
                 while (node) {
-                    if (this.nodeMatchesPattern(node, countPattern)) {
+                    if (isCounted(node)) {
                         // Count preceding siblings (plus 1 for self) that match
                         let num = 1;
                         let sibling = node.previousSibling;
                         while (sibling) {
-                            if (this.nodeMatchesPattern(sibling, countPattern)) {
+                            if (isCounted(sibling)) {
                                 num++;
                             }
                             sibling = sibling.previousSibling;
@@ -3626,7 +3634,7 @@ export class Xslt {
                         return [num];
                     }
                     // Check if we've hit the from boundary
-                    if (from && this.nodeMatchesPattern(node, from)) {
+                    if (from && this.nodeMatchesPattern(node, from, context)) {
                         break;
                     }
                     node = node.parentNode;
@@ -3643,11 +3651,11 @@ export class Xslt {
                 // First, collect all ancestors matching count pattern (up to from boundary)
                 const matchingAncestors: XNode[] = [];
                 while (node) {
-                    if (this.nodeMatchesPattern(node, countPattern)) {
+                    if (isCounted(node)) {
                         matchingAncestors.push(node);
                     }
                     // Check if we've hit the from boundary
-                    if (from && this.nodeMatchesPattern(node, from)) {
+                    if (from && this.nodeMatchesPattern(node, from, context)) {
                         break;
                     }
                     node = node.parentNode;
@@ -3659,7 +3667,7 @@ export class Xslt {
                     let num = 1;
                     let sibling = ancestor.previousSibling;
                     while (sibling) {
-                        if (this.nodeMatchesPattern(sibling, countPattern)) {
+                        if (isCounted(sibling)) {
                             num++;
                         }
                         sibling = sibling.previousSibling;
@@ -3673,15 +3681,15 @@ export class Xslt {
                 // Count all preceding nodes in document order that match
                 // If from is specified, only count nodes after the from boundary
                 let num = 0;
-                const allNodes = this.getAllPrecedingNodes(currentNode, from);
+                const allNodes = this.getAllPrecedingNodes(currentNode, from, context);
 
                 // Count self if it matches
-                if (this.nodeMatchesPattern(currentNode, countPattern)) {
+                if (isCounted(currentNode)) {
                     num = 1;
                 }
 
                 for (const node of allNodes) {
-                    if (this.nodeMatchesPattern(node, countPattern)) {
+                    if (isCounted(node)) {
                         num++;
                     }
                 }
@@ -3696,24 +3704,26 @@ export class Xslt {
      * Checks if a node matches a pattern (supports simple names and union patterns).
      * @param node The node to check.
      * @param pattern The pattern (node name, wildcard, or union like "a|b|c").
+     * @param context The Expression Context, for the namespaces.
      * @returns True if the node matches.
      */
-    protected nodeMatchesPattern(node: XNode, pattern: string): boolean {
+    protected nodeMatchesPattern(node: XNode, pattern: string, context: ExprContext): boolean {
         // Handle union patterns (e.g., "chapter|section|para")
         if (pattern.includes('|')) {
             const alternatives = pattern.split('|').map(p => p.trim());
-            return alternatives.some(alt => this.nodeMatchesSinglePattern(node, alt));
+            return alternatives.some(alt => this.nodeMatchesSinglePattern(node, alt, context));
         }
-        return this.nodeMatchesSinglePattern(node, pattern);
+        return this.nodeMatchesSinglePattern(node, pattern, context);
     }
 
     /**
      * Checks if a node matches a single (non-union) pattern.
      * @param node The node to check.
      * @param pattern The pattern (node name or wildcard).
+     * @param context The Expression Context, for the namespaces.
      * @returns True if the node matches.
      */
-    protected nodeMatchesSinglePattern(node: XNode, pattern: string): boolean {
+    protected nodeMatchesSinglePattern(node: XNode, pattern: string, context: ExprContext): boolean {
         if (pattern === '*') {
             return node.nodeType === DOM_ELEMENT_NODE;
         }
@@ -3729,7 +3739,7 @@ export class Xslt {
         if (pattern.startsWith('processing-instruction')) {
             return node.nodeType === DOM_PROCESSING_INSTRUCTION_NODE;
         }
-        return node.nodeName === pattern || node.localName === pattern;
+        return matchesNamePattern(node, pattern, context) ?? false;
     }
 
     /**
@@ -3738,14 +3748,15 @@ export class Xslt {
      * @param node The reference node.
      * @param fromPattern Optional pattern to define counting boundary. The nodes up to the
      *                    closest match, and the match itself, are left out.
+     * @param context The Expression Context, for the namespaces.
      * @returns Array of preceding nodes, closest first.
      */
-    protected getAllPrecedingNodes(node: XNode, fromPattern: string | null = null): XNode[] {
+    protected getAllPrecedingNodes(node: XNode, fromPattern: string | null, context: ExprContext): XNode[] {
         const result: XNode[] = [];
 
         let current = this.getPreviousNode(node);
         while (current) {
-            if (fromPattern && this.nodeMatchesPattern(current, fromPattern)) {
+            if (fromPattern && this.nodeMatchesPattern(current, fromPattern, context)) {
                 break;
             }
             result.push(current);
@@ -4013,7 +4024,7 @@ export class Xslt {
         return false;
     }
 
-    private parseWhitespacePattern(pattern: string, template: XNode): WhitespacePattern {
+    private parseWhitespacePattern(pattern: string, template: XNode, context: ExprContext): WhitespacePattern {
         if (pattern === '*') {
             return { namespaceUri: null, localName: '*', isWildcard: true };
         }
@@ -4028,7 +4039,8 @@ export class Xslt {
             };
         }
 
-        return { namespaceUri: null, localName: pattern, isWildcard: false };
+        const namespaceUri = getDefaultElementNamespace(template, context) || null;
+        return { namespaceUri, localName: pattern, isWildcard: false };
     }
 
     /**
@@ -4036,13 +4048,13 @@ export class Xslt {
      * Collects element name patterns for which whitespace-only text nodes should be stripped.
      * @param template The `<xsl:strip-space>` node.
      */
-    protected xsltStripSpace(template: XNode) {
+    protected xsltStripSpace(context: ExprContext, template: XNode) {
         const elements = xmlGetAttribute(template, 'elements');
         if (elements) {
             // Split on whitespace to get individual patterns (e.g., "* book" becomes ["*", "book"])
             const patterns = elements.trim().split(/\s+/);
             for (const pattern of patterns) {
-                this.stripSpacePatterns.push(this.parseWhitespacePattern(pattern, template));
+                this.stripSpacePatterns.push(this.parseWhitespacePattern(pattern, template, context));
             }
         }
     }
@@ -4053,13 +4065,13 @@ export class Xslt {
      * preserve-space takes precedence over strip-space for matching elements.
      * @param template The `<xsl:preserve-space>` node.
      */
-    protected xsltPreserveSpace(template: XNode) {
+    protected xsltPreserveSpace(context: ExprContext, template: XNode) {
         const elements = xmlGetAttribute(template, 'elements');
         if (elements) {
             // Split on whitespace to get individual patterns (e.g., "pre code" becomes ["pre", "code"])
             const patterns = elements.trim().split(/\s+/);
             for (const pattern of patterns) {
-                this.preserveSpacePatterns.push(this.parseWhitespacePattern(pattern, template));
+                this.preserveSpacePatterns.push(this.parseWhitespacePattern(pattern, template, context));
             }
         }
     }
@@ -4271,7 +4283,7 @@ export class Xslt {
      */
     protected validateStylesheetAttributes(stylesheetElement: XNode, context: ExprContext): void {
         const attributes = stylesheetElement.childNodes.filter((n) => n.nodeType === DOM_ATTRIBUTE_NODE);
-        const validAttributes = ['version', 'id', 'extension-element-prefixes', 'exclude-result-prefixes', 'default-collation', 'expand-text'];
+        const validAttributes = ['version', 'id', 'extension-element-prefixes', 'exclude-result-prefixes', 'default-collation', 'expand-text', 'xpath-default-namespace'];
         const validNamespaceAttributes = ['xmlns']; // xmlns and xmlns:* attributes
 
         let versionFound = false;

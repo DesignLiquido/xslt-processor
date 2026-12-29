@@ -18,6 +18,8 @@ export class XDocument extends XNode {
     doctype: XDocumentType | null = null;
     /** The location of the document, if known. */
     documentUri: string | null = null;
+    /** The type of a document converted from a browser: `text/html` for HTML documents. */
+    contentType: string | null = null;
 
     constructor() {
         // NOTE(mesch): According to the DOM Spec, ownerDocument of a

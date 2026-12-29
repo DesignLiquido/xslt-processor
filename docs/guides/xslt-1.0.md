@@ -215,6 +215,10 @@ Templates are matched using patterns with the following default priorities:
 | Predicates | 0.5 | `match="item[@id]"` |
 | Path expressions | 0.5 | `match="//item"` |
 
+### Names and Namespaces
+
+A name without a prefix, such as `match="item"`, only matches elements in no namespace. To match the elements of `<feed xmlns="http://www.w3.org/2005/Atom">`, declare a prefix in the stylesheet, such as `xmlns:atom="http://www.w3.org/2005/Atom"`, and write `match="atom:feed"`.
+
 ### Conflict Resolution
 
 When multiple templates match the same node:

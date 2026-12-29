@@ -28,6 +28,7 @@ export function domDocumentToXDocument(nativeNode: Document | Node): XDocument {
     if (nativeNode.nodeType === DOM_DOCUMENT_NODE) {
         const xDoc = new XDocument();
         xDoc.documentUri = (nativeNode as Document).documentURI || null;
+        xDoc.contentType = (nativeNode as Document).contentType || null;
         const childNodes = nativeNode.childNodes;
         for (let i = 0; i < childNodes.length; i++) {
             if (childNodes[i].nodeType === DOM_DOCUMENT_TYPE_NODE) {
@@ -52,6 +53,7 @@ export function domDocumentToXDocument(nativeNode: Document | Node): XDocument {
 
     // If a non-document node is passed, wrap it in an XDocument
     const xDoc = new XDocument();
+    xDoc.contentType = nativeNode.ownerDocument?.contentType || null;
     const converted = convertNode(nativeNode, xDoc);
     if (converted) {
         converted.siblingPosition = 0;

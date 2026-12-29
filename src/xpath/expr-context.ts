@@ -135,6 +135,9 @@ export class ExprContext {
      */
     declaredNamespaces: WeakMap<XNode, { [prefix: string]: string }>;
 
+    /** The `xpath-default-namespace` in scope for each element of the stylesheet already used. */
+    defaultElementNamespaces: WeakMap<XNode, string>;
+
     /**
      * The context of the global variables, which are the only ones of other templates
      * that a template can use. Not set while the global context itself is created.
@@ -243,6 +246,7 @@ export class ExprContext {
         this.idIndexes = opt_parent?.idIndexes ?? new WeakMap();
         this.idrefIndexes = opt_parent?.idrefIndexes ?? new WeakMap();
         this.declaredNamespaces = opt_parent?.declaredNamespaces ?? new WeakMap();
+        this.defaultElementNamespaces = opt_parent?.defaultElementNamespaces ?? new WeakMap();
         this.knownNamespaces = opt_knownNamespaces || {};
         this.stylesheetRoot = opt_parent?.stylesheetRoot;
         this.stylesheetUri = opt_parent?.stylesheetUri;
