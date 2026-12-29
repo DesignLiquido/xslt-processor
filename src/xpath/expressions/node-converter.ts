@@ -541,7 +541,8 @@ export class NodeConverter {
         functions.collection = (_context: XPathContext, uri?: any) => {
             const reference = this.toXPathString(uri ?? []);
             const location = reference ? resolveUri(reference, this.getStaticBaseUri(exprContext)) : undefined;
-            const loaded = exprContext.loadedCollections.get(location) ?? exprContext.collectionLoader?.(location);
+            const loaded = exprContext.loadedCollections.get(location) ??
+                exprContext.collectionLoader?.(location)?.map((node) => this.stripWhitespace(node, exprContext));
             if (!loaded) {
                 const name = location === undefined ? 'default collection' : `collection "${location}"`;
                 throw new XPathDynamicError('FODC0002', `collection(): the ${name} is not available`);
@@ -675,10 +676,16 @@ export class NodeConverter {
             if (document) {
                 const loaded = document as { documentUri?: string | null };
                 loaded.documentUri = loaded.documentUri || uri;
+                document = this.stripWhitespace(document, exprContext);
             }
             exprContext.loadedDocuments.set(uri, document);
         }
         return document ? this.adaptXNode(document) : null;
+    }
+
+    /** Applies `xsl:strip-space` to a loaded node, if it is a document. */
+    private stripWhitespace(node: XNode, exprContext: ExprContext): XNode {
+        return (node.nodeType === DOM_DOCUMENT_NODE && exprContext.stripWhitespace?.(node)) || node;
     }
 
     /**

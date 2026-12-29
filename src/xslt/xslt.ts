@@ -5,6 +5,7 @@
 //
 // Original author: Steffen Meschkat <mesch@google.com>
 
+import { createWhitespaceStripper, isWhitespaceText, WhitespaceRule } from './whitespace';
 import {
     XDocument,
     XNode,
@@ -129,12 +130,6 @@ interface CurrentTemplateContext {
     node: XNode;
 }
 
-interface WhitespacePattern {
-    namespaceUri: string | null;
-    localName: string;
-    isWildcard: boolean;
-}
-
 /**
  * The main class for XSL-T processing.
  *
@@ -224,19 +219,6 @@ export class Xslt {
      * - Unknown attributes on XSLT elements are ignored
      */
     forwardsCompatible: boolean;
-
-    /**
-     * List of element name patterns from xsl:strip-space declarations.
-     * Whitespace-only text nodes inside matching elements will be stripped.
-     */
-    stripSpacePatterns: WhitespacePattern[];
-
-    /**
-     * List of element name patterns from xsl:preserve-space declarations.
-     * Whitespace-only text nodes inside matching elements will be preserved.
-     * preserve-space takes precedence over strip-space for conflicting patterns.
-     */
-    preserveSpacePatterns: WhitespacePattern[];
 
     /**
      * Namespace aliases from xsl:namespace-alias declarations.
@@ -343,8 +325,6 @@ export class Xslt {
             stripWhitespaceOutput: options.stripWhitespaceOutput === true
         };
         this.resetOutputProperties();
-        this.stripSpacePatterns = [];
-        this.preserveSpacePatterns = [];
         this.namespaceAliases = new Map();
         this.supportedExtensions = new Set(['http://www.w3.org/1999/XSL/Transform']);
         this.attributeSets = new Map();
@@ -648,7 +628,7 @@ export class Xslt {
                     await this.xsltVariable(context, template, false);
                     break;
                 case 'preserve-space':
-                    this.xsltPreserveSpace(context, template);
+                    // Already applied to the source documents. See `collectWhitespaceRules`.
                     break;
                 case 'perform-sort':
                     await this.xsltPerformSort(context, template, output);
@@ -666,7 +646,7 @@ export class Xslt {
                     this.xsltSort(context, template);
                     break;
                 case 'strip-space':
-                    this.xsltStripSpace(context, template);
+                    // Already applied to the source documents. See `collectWhitespaceRules`.
                     break;
                 case 'stylesheet':
                 case 'transform':
@@ -768,7 +748,7 @@ export class Xslt {
     protected async xsltApplyTemplates(context: ExprContext, template: XNode, output?: XNode) {
         const select = xmlGetAttribute(template, 'select');
         const nodes: XNode[] = select
-        ? this.removeStrippedWhitespace(this.xPath.xPathEvalItems(select, context))
+        ? this.xPath.xPathEvalItems(select, context)
         : this.getChildNodesToProcess(context.nodeList[context.position]);
 
         const onEmpty = this.findConditionalChild(template, 'on-empty');
@@ -811,8 +791,6 @@ export class Xslt {
             const currentNode = modifiedContext.nodeList[j];
             // Handle text nodes - check for templates matching text() first (per XSLT 1.0 spec)
             if (this.isTextNode(currentNode)) {
-                // Whitespace stripped by xsl:strip-space is already out of the list;
-                // any other whitespace-only text node is processed like other text.
                 // Check if there's a template matching text() nodes
                 const textNodeContext = paramContext.clone([currentNode], 0);
                 textNodeContext.inApplyTemplates = true;
@@ -871,14 +849,7 @@ export class Xslt {
                         output
                     );
                 } else {
-                    // No matching template found - apply built-in template for elements
-                    // The built-in template for elements recursively applies templates to children
-                    if (currentNode.nodeType === DOM_ELEMENT_NODE) {
-                        await this.applyBuiltInTemplate(currentNode, expandedTemplates, effectiveMode, paramContext, output);
-                    } else if (this.isTextNode(currentNode)) {
-                        // Built-in template for text nodes: copy text content
-                        this.copySourceText(currentNode, output);
-                    }
+                    await this.executeBuiltInRule(currentNode, expandedTemplates, effectiveMode, paramContext, output);
                 }
             }
         }
@@ -892,21 +863,9 @@ export class Xslt {
      * @returns The child nodes, in document order.
      */
     private getChildNodesToProcess(node: XNode): XNode[] {
-        return this.removeStrippedWhitespace(
-            node.childNodes.filter(
-                (n: XNode) => n.nodeType !== DOM_ATTRIBUTE_NODE && n.nodeName !== '#dtd-section'
-            )
+        return node.childNodes.filter(
+            (n: XNode) => n.nodeType !== DOM_ATTRIBUTE_NODE && n.nodeName !== '#dtd-section'
         );
-    }
-
-    /**
-     * Removes the whitespace-only text nodes stripped by `xsl:strip-space`, so that
-     * they don't count for `position()` and `last()`.
-     * @param nodes The nodes to filter.
-     * @returns The nodes that are not stripped.
-     */
-    private removeStrippedWhitespace(nodes: XNode[]): XNode[] {
-        return nodes.filter((n: XNode) => !this.isTextNode(n) || !this.shouldStripWhitespaceNode(n));
     }
 
     /**
@@ -1137,7 +1096,9 @@ export class Xslt {
     }
 
     /**
-     * Executes the built-in template of a node, for `xsl:apply-imports` and `xsl:next-match`.
+     * Executes the built-in template of a node, when no other template matches it: templates
+     * are applied to the children of an element or a document, and the text of a text node or
+     * an attribute is copied (XSLT 1.0 section 5.8).
      * @param node The node.
      * @param templates The template rules to apply to its children.
      * @param mode The current mode.
@@ -1315,17 +1276,10 @@ export class Xslt {
             return node;
         }
         if (source.nodeType == DOM_TEXT_NODE) {
-            // Check if this whitespace-only text node should be stripped
-            if (this.shouldStripWhitespaceNode(source)) {
-                return null;
-            }
             let node = domCreateTextNode(this.outputDocument, source.nodeValue);
             node.siblingPosition = destination.childNodes.length;
             domAppendChild(destination, node);
         } else if (source.nodeType == DOM_CDATA_SECTION_NODE) {
-            if (this.shouldStripWhitespaceNode(source)) {
-                return null;
-            }
             let node = domCreateCDATASection(this.outputDocument, source.nodeValue);
             node.siblingPosition = destination.childNodes.length;
             domAppendChild(destination, node);
@@ -4024,166 +3978,52 @@ export class Xslt {
         return false;
     }
 
-    private parseWhitespacePattern(pattern: string, template: XNode, context: ExprContext): WhitespacePattern {
-        if (pattern === '*') {
-            return { namespaceUri: null, localName: '*', isWildcard: true };
-        }
-
-        if (pattern.includes(':')) {
-            const [prefix, localPart] = pattern.split(':');
-            const namespaceUri = this.resolveNamespaceUriForPrefix(template, prefix);
-            return {
-                namespaceUri: namespaceUri ?? null,
-                localName: localPart || '*',
-                isWildcard: localPart === '*'
-            };
-        }
-
-        const namespaceUri = getDefaultElementNamespace(template, context) || null;
-        return { namespaceUri, localName: pattern, isWildcard: false };
+    /**
+     * Collects the rules of `xsl:strip-space` and `xsl:preserve-space`.
+     * @param tree The stylesheet, with the imported ones.
+     * @param context The Expression Context.
+     * @returns The rules, in the order of the stylesheet.
+     */
+    private collectWhitespaceRules(tree: StylesheetTree, context: ExprContext): WhitespaceRule[] {
+        const rules: WhitespaceRule[] = [];
+        tree.levels.forEach((level, importPrecedence) => {
+            for (const declaration of level.declarations) {
+                const strip = this.isXsltElement(declaration, 'strip-space');
+                if (!strip && !this.isXsltElement(declaration, 'preserve-space')) {
+                    continue;
+                }
+                const names = (xmlGetAttribute(declaration, 'elements') ?? '').split(/\s+/).filter((name) => name);
+                for (const name of names) {
+                    rules.push({ strip, importPrecedence, ...this.parseWhitespaceName(name, declaration, context) });
+                }
+            }
+        });
+        return rules;
     }
 
-    /**
-     * Implements `xsl:strip-space`.
-     * Collects element name patterns for which whitespace-only text nodes should be stripped.
-     * @param template The `<xsl:strip-space>` node.
-     */
-    protected xsltStripSpace(context: ExprContext, template: XNode) {
-        const elements = xmlGetAttribute(template, 'elements');
-        if (elements) {
-            // Split on whitespace to get individual patterns (e.g., "* book" becomes ["*", "book"])
-            const patterns = elements.trim().split(/\s+/);
-            for (const pattern of patterns) {
-                this.stripSpacePatterns.push(this.parseWhitespacePattern(pattern, template, context));
-            }
+    private parseWhitespaceName(
+        name: string,
+        declaration: XNode,
+        context: ExprContext
+    ): { namespaceUri: string | null; localName: string } {
+        if (!name.includes(':')) {
+            const namespaceUri = name === '*' ? null : getDefaultElementNamespace(declaration, context);
+            return { namespaceUri, localName: name };
         }
-    }
 
-    /**
-     * Implements `xsl:preserve-space`.
-     * Collects element name patterns for which whitespace-only text nodes should be preserved.
-     * preserve-space takes precedence over strip-space for matching elements.
-     * @param template The `<xsl:preserve-space>` node.
-     */
-    protected xsltPreserveSpace(context: ExprContext, template: XNode) {
-        const elements = xmlGetAttribute(template, 'elements');
-        if (elements) {
-            // Split on whitespace to get individual patterns (e.g., "pre code" becomes ["pre", "code"])
-            const patterns = elements.trim().split(/\s+/);
-            for (const pattern of patterns) {
-                this.preserveSpacePatterns.push(this.parseWhitespacePattern(pattern, template, context));
-            }
+        const [prefix, localName] = name.split(':');
+        const namespaceUri = prefix === '*' ? null : this.resolveNamespaceUriForPrefix(declaration, prefix);
+        if (prefix !== '*' && !namespaceUri) {
+            throw new XPathDynamicError(
+                'XTSE0280',
+                `<${declaration.nodeName}>: the prefix of "${name}" is not declared.`
+            );
         }
+        return { namespaceUri, localName };
     }
 
     private isTextNode(node: XNode): boolean {
         return node?.nodeType === DOM_TEXT_NODE || node?.nodeType === DOM_CDATA_SECTION_NODE;
-    }
-
-    /**
-     * Determines if a text node has only whitespace. A CDATA section and the text next
-     * to it are one text node (XPath 1.0 section 5.7), so all of it is considered.
-     * @param textNode The text node or CDATA section.
-     * @returns True if there is only whitespace.
-     */
-    private isWhitespaceText(textNode: XNode): boolean {
-        for (const direction of ['previousSibling', 'nextSibling'] as const) {
-            for (let node = textNode; this.isTextNode(node); node = node[direction]) {
-                if (!node.nodeValue.match(/^\s*$/)) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Determines if a text node from the input document should be stripped.
-     * This applies xsl:strip-space and xsl:preserve-space rules to whitespace-only text nodes.
-     * @param textNode The text node to check.
-     * @returns True if the text node should be stripped (not included in output).
-     */
-    protected shouldStripWhitespaceNode(textNode: XNode): boolean {
-        // Only strip whitespace-only text nodes
-        if (!textNode.nodeValue || !this.isWhitespaceText(textNode)) {
-            return false;
-        }
-
-        // If no strip-space patterns are defined, don't strip
-        if (this.stripSpacePatterns.length === 0) {
-            return false;
-        }
-
-        const parentElement = textNode.parentNode;
-        if (!parentElement || parentElement.nodeType !== DOM_ELEMENT_NODE) {
-            return false;
-        }
-
-        // Check for xml:space="preserve" on parent or ancestors (highest precedence)
-        let ancestor = parentElement;
-        while (ancestor && ancestor.nodeType === DOM_ELEMENT_NODE) {
-            const xmlspace = domGetAttributeValue(ancestor, 'xml:space');
-            if (xmlspace === 'preserve') {
-                return false;
-            }
-            if (xmlspace === 'default') {
-                break; // Continue to check strip-space/preserve-space rules
-            }
-            ancestor = ancestor.parentNode;
-        }
-
-        const parentName = parentElement.localName || parentElement.nodeName;
-
-        // Check preserve-space patterns first (they take precedence over strip-space)
-        for (const pattern of this.preserveSpacePatterns) {
-            if (this.matchesNamePattern(parentName, pattern, parentElement)) {
-                return false;
-            }
-        }
-
-        // Check strip-space patterns
-        for (const pattern of this.stripSpacePatterns) {
-            if (this.matchesNamePattern(parentName, pattern, parentElement)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Matches an element name against a strip-space/preserve-space pattern.
-     * Supports:
-     * - "*" matches any element
-     * - "prefix:*" matches any element in a namespace
-     * - "name" matches elements with that local name
-     * - "prefix:name" matches elements with that QName
-     * @param elementName The local name of the element.
-     * @param pattern The pattern to match against.
-     * @param element The element node (for namespace checking).
-     * @returns True if the element matches the pattern.
-     */
-    protected matchesNamePattern(
-        elementName: string,
-        pattern: WhitespacePattern,
-        element: XNode
-    ): boolean {
-        const elementNamespace =
-            element.namespaceUri ?? this.resolveNamespaceUriForPrefix(element, element.prefix || null);
-
-        if (pattern.namespaceUri !== null) {
-            if (elementNamespace !== pattern.namespaceUri) {
-                return false;
-            }
-        } else if (!pattern.isWildcard && elementNamespace) {
-            return false;
-        }
-
-        if (pattern.isWildcard) {
-            return true;
-        }
-
-        return elementName === pattern.localName;
     }
 
     /**
@@ -4391,6 +4231,13 @@ export class Xslt {
         // Validate stylesheet attributes
         this.validateStylesheetAttributes(template, context);
         this.registerModuleNamespaces(tree, context);
+
+        context.stripWhitespace = createWhitespaceStripper(this.collectWhitespaceRules(tree, context));
+        if (context.stripWhitespace && context.root?.nodeType === DOM_DOCUMENT_NODE) {
+            const source = context.root;
+            context.root = context.stripWhitespace(source);
+            context.nodeList = context.nodeList.map((node) => (node === source ? context.root : node));
+        }
 
         // Process the declarations first (output, key, etc.), then the top-level
         // variables and parameters, which may depend on them.
@@ -5530,7 +5377,7 @@ export class Xslt {
      * @param output The output.
      */
     private copySourceText(source: XNode, output?: XNode) {
-        if (output && !this.shouldStripWhitespaceNode(source)) {
+        if (output) {
             this.appendText(source.nodeValue, output);
         }
     }
@@ -5736,12 +5583,10 @@ export class Xslt {
      * stripped according to XSLT whitespace stripping rules.
      * @see [XSLT], section 3.4.
      * @param template The XSLT template.
-     * @returns TODO
-     * @todo Whitespace stripping on the input document is
-     * currently not implemented.
+     * @returns False if the text is stripped.
      */
     protected xsltPassText(template: XNode) {
-        if (!this.isWhitespaceText(template)) {
+        if (!isWhitespaceText(template)) {
             return true;
         }
 

@@ -336,3 +336,31 @@ describe('xsl:apply-template', () => {
         });
     });
 });
+
+describe('built-in template rules', () => {
+    const run = (content: string, declarations = '') => {
+        const xmlParser = new XmlParser();
+        return new Xslt({ documentLoader: () => xmlParser.xmlParse('<d>D<b>B</b></d>') }).xsltProcess(
+            xmlParser.xmlParse('<r a="1" b="2">t</r>'),
+            xmlParser.xmlParse(
+                '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/>' +
+                `${declarations}<xsl:template match="/">${content}</xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it('write the value of attributes', async () => {
+        assert.equal(await run('<xsl:apply-templates select="/r/@a"/>'), '1');
+        assert.equal(await run('<xsl:apply-templates select="/r/@*"/>', '<xsl:template match="@b">x</xsl:template>'), '1x');
+    });
+
+    it('do not process attributes unless they are selected', async () => {
+        assert.equal(await run('<xsl:apply-templates/>'), 't');
+    });
+
+    it('process the children of a document', async () => {
+        const content = '<xsl:apply-templates select="document(\'d.xml\')" mode="m"/>';
+        assert.equal(await run(content), 'DB');
+        assert.equal(await run(content, '<xsl:template match="b" mode="m">x</xsl:template>'), 'Dx');
+    });
+});
