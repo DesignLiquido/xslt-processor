@@ -351,3 +351,47 @@ describe.each(['2.0', '3.0'])('XPath 2.0 variables, steps and names in XSLT %s',
         expect(await evaluate(expression, version)).toBe(`[${expected}]`);
     });
 });
+
+describe.each(['2.0', '3.0'])('Types of nodes in XSLT %s', (version) => {
+    const evaluateNodes = (expression: string) => {
+        const xmlParser = new XmlParser();
+        const stylesheet =
+            `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" ` +
+            'xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:q="urn:p" exclude-result-prefixes="xs q">' +
+            '<xsl:template match="/"><xsl:variable name="tree"><k/></xsl:variable>' +
+            '<xsl:variable name="elements" as="element()*"><k/><k/></xsl:variable>' +
+            '<xsl:variable name="mixed" select="(/r/e, 5)"/>' +
+            `[<xsl:value-of select="${expression}"/>]</xsl:template></xsl:stylesheet>`;
+        return new Xslt().xsltProcess(
+            xmlParser.xmlParse('<!--c--><r a="1"><e/><p:e xmlns:p="urn:p">t</p:e><?php x?></r>'),
+            xmlParser.xmlParse(stylesheet)
+        );
+    };
+
+    it.each([
+        ['/ instance of document-node(element(r))', 'true'],
+        ['/ instance of document-node(element(x))', 'false'],
+        ['/r/@a instance of attribute(a)', 'true'],
+        ['/r/* instance of element()+', 'true'],
+        ['/r/* instance of element()', 'false'],
+        ['/r/q:e instance of element(q:e)', 'true'],
+        ['/r/q:e instance of element(e)', 'false'],
+        ['/r/q:e/text() instance of text()', 'true'],
+        ['/comment() instance of comment()', 'true'],
+        ['/r/processing-instruction() instance of processing-instruction(php)', 'true'],
+        ['/r/x instance of element()?', 'true'],
+        ['$tree instance of document-node(element(k))', 'true'],
+        ['count($tree/self::document-node())', '1'],
+        ['$elements instance of element(k)+', 'true'],
+        ['$mixed instance of element()*', 'false'],
+        ['$mixed[2] instance of node()', 'false'],
+        ['count(/r/*[. instance of element(q:e)])', '1'],
+        ['count(/r/* treat as element()+)', '2'],
+    ])('%s is "%s"', async (expression, expected) => {
+        expect(await evaluateNodes(expression)).toBe(`[${expected}]`);
+    });
+
+    it('treat as is an error for other nodes', async () => {
+        await expect(evaluateNodes('/r treat as attribute()')).rejects.toThrow(/XPDY0050.*the node "r"/);
+    });
+});
