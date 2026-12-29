@@ -57,7 +57,7 @@ describe('xsl:function', () => {
         assert.equal(await call('<xsl:value-of select="$n"/>', 'f:x(3) instance of xs:integer', 'xs:integer'), '<o>true</o>');
         assert.equal(await call('<xsl:sequence select="$n/i"/>', 'f:x(/r) instance of xs:string+', 'xs:string*'), '<o>true</o>');
         assert.equal(await call(big, "f:x(1) = 'small'", 'xs:string'), '<o>true</o>');
-        await assert.rejects(call(big, 'f:x(1)', 'xs:date'), /FORG0001/);
+        await assert.rejects(call(big, 'f:x(1)', 'xs:date'), /XTTE0780.*"small" cannot be converted/);
     });
 
     it('can be used in keys, sort keys and patterns', async () => {

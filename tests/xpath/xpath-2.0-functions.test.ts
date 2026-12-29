@@ -374,7 +374,7 @@ describe('element-available()', () => {
         ['xsl:for-each-group', 'true'],
         ['xsl:try', 'true'],
         ['xsl:template', 'true'],
-        ['xsl:assert', 'false'],
+        ['xsl:source-document', 'false'],
         ['f:if', 'false'],
         ['if', 'false'],
         ['z:if', 'false'],

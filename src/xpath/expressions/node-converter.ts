@@ -34,8 +34,8 @@ const XSLT_NAMESPACE = 'http://www.w3.org/1999/XSL/Transform';
 
 /** The XSLT elements that `element-available()` knows. */
 const SUPPORTED_ELEMENTS = [
-    'accept', 'analyze-string', 'apply-imports', 'apply-templates', 'attribute', 'attribute-set', 'break', 'call-template',
-    'catch', 'choose', 'comment', 'copy', 'copy-of', 'decimal-format', 'element', 'evaluate', 'expose', 'fallback',
+    'accept', 'analyze-string', 'apply-imports', 'apply-templates', 'assert', 'attribute', 'attribute-set', 'break',
+    'call-template', 'catch', 'choose', 'comment', 'copy', 'copy-of', 'decimal-format', 'element', 'evaluate', 'expose', 'fallback',
     'for-each', 'for-each-group', 'function', 'if', 'import', 'include', 'iterate', 'key', 'map', 'map-entry',
     'matching-substring', 'message', 'mode', 'namespace', 'namespace-alias', 'next-iteration', 'next-match', 'non-matching-substring',
     'number', 'on-completion', 'on-empty', 'on-non-empty', 'otherwise', 'output', 'override', 'package', 'param',

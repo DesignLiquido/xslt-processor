@@ -28,14 +28,15 @@ Please remove an item in the same PR that implements it. What was added in each 
 - [ ] `xsl:copy` and `xsl:copy-of` only copy the namespaces declared on the copied elements, not those declared on their ancestors, unless the name of an element or an attribute uses them.
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).
-- [ ] `xsl:variable`: `as` neither converts nor checks the value.
-- [ ] `xsl:function`: `as` converts nodes to atomic types, but doesn't check the value or the number of items. The context item of the caller is visible inside, which the standard doesn't allow.
+- [ ] `as` is ignored in `xsl:template`. Elsewhere, it accepts values that the standard rejects: a string or a number is converted to any atomic type, not only values from nodes, and the types of the keys and members of maps and arrays are not checked.
+- [ ] `xsl:function`: the context item of the caller is visible inside, which the standard doesn't allow.
 - [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
 - [ ] `use-when` is ignored.
 
 ### XPath 2.0 operators
 
 - [ ] Node comparisons `<<` and `>>`.
+- [ ] `instance of` and `treat as` don't parse with the types of nodes, such as `element()` and `node()`.
 - [ ] References to constructor functions, such as `xs:integer#1`, are not found.
 - [ ] An element name that is an XPath keyword does not parse at the start of a path, as in `to/x` and `/map`. After another step, as in `a/to`, it does.
 - [ ] Name tests with any namespace, such as `*:name`.
@@ -52,7 +53,6 @@ These are incomplete:
 ### Missing instructions and declarations
 
 - [ ] `xsl:source-document`
-- [ ] `xsl:assert`
 - [ ] The `xsl:initial-template` entry point
 
 ### Incomplete instructions
