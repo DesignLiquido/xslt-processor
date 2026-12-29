@@ -628,8 +628,10 @@ export class NodeConverter {
                             if (!funcInfo) {
                                 throw new Error(`XPST0017: There is no function ${funcName} with ${args.length} parameter(s).`);
                             }
-                            // Execute the function synchronously
-                            return funcInfo.executor(exprContext, funcInfo.functionDef, args);
+                            const result = funcInfo.executor(exprContext, funcInfo.functionDef, args);
+                            return Array.isArray(result)
+                                ? result.map((item) => (item instanceof XNode ? this.adaptXNode(item) : item))
+                                : result;
                         };
                     }
                 });

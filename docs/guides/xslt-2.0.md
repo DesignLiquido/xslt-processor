@@ -213,8 +213,10 @@ Define reusable functions callable from XPath expressions.
 - Function name must be in a non-default namespace (e.g., `my:functionName`)
 - Parameters are defined with `xsl:param` elements
 - Functions with the same name and a different number of parameters are different functions
-- Return value is specified with `xsl:sequence select="..."`
-- Functions are called synchronously from XPath expressions
+- The body can have any instruction, such as `xsl:variable`, `xsl:choose` or `xsl:for-each`. The result is everything that they give
+- `xsl:sequence` gives the original nodes, so `f:find($x)/..` works. `xsl:copy-of` and literal elements give new nodes, without a parent
+- With an atomic type in `as`, such as `xs:integer`, nodes are converted to it. Without `as`, text and `xsl:value-of` give text nodes, not strings
+- Functions can call themselves a few hundred times. Templates have no such limit: use one for deeper recursion
 
 ---
 

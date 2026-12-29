@@ -46,4 +46,20 @@ describe('xsl:call-template', () => {
         const result = await xslt.xsltProcess(xml, stylesheet);
         expect(result).toBe('<QUX factorial="120"/>');
     });
+
+    it('templates can call themselves thousands of times', async () => {
+        const stylesheet = xmlParser.xmlParse(
+            `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                <xsl:template match="/"><o><xsl:call-template name="t"><xsl:with-param name="n" select="2500"/></xsl:call-template></o></xsl:template>
+                <xsl:template name="t">
+                    <xsl:param name="n"/>
+                    <xsl:choose>
+                        <xsl:when test="$n &gt; 0"><xsl:call-template name="t"><xsl:with-param name="n" select="$n - 1"/></xsl:call-template></xsl:when>
+                        <xsl:otherwise>end</xsl:otherwise>
+                    </xsl:choose>
+                </xsl:template>
+            </xsl:stylesheet>`
+        );
+        expect(await xslt.xsltProcess(xmlParser.xmlParse('<r/>'), stylesheet)).toBe('<o>end</o>');
+    });
 });

@@ -5,6 +5,7 @@
 //
 // Original author: Steffen Meschkat <mesch@google.com>
 
+import { Task, runTask } from './task';
 import { createWhitespaceStripper, isWhitespaceText, WhitespaceRule } from './whitespace';
 import {
     XDocument,
@@ -210,6 +211,9 @@ export class Xslt {
 
     /** The `on-no-match` of the declared modes, by expanded name, which is empty for the unnamed mode. */
     private onNoMatch: Map<string, string> = new Map();
+
+    /** The fragments that `createSequenceFragment` created. */
+    private sequenceFragments: WeakSet<XNode> = new WeakSet();
 
     /** The items that gave the text nodes written by `writeItem`. */
     private writtenItems: WeakMap<XNode, ItemNode> = new WeakMap();
@@ -471,9 +475,34 @@ export class Xslt {
             this.registerNamespaces([root], expressionContext);
         }
 
-        await this.xsltProcessContext(expressionContext, stylesheet, this.outputDocument);
+        await this.xsltProcessStylesheet(expressionContext, stylesheet, this.outputDocument);
 
         return outputDocument;
+    }
+
+    /**
+     * Processes the stylesheet document. This is the part of a transformation that waits, for
+     * the stylesheet modules and packages that are loaded. The instructions don't wait.
+     * @param context The context, with the source document.
+     * @param stylesheet The stylesheet document.
+     * @param output The output.
+     */
+    private async xsltProcessStylesheet(context: ExprContext, stylesheet: XNode, output: XNode): Promise<void> {
+        const nodes = stylesheet.nodeType === DOM_DOCUMENT_NODE ? stylesheet.childNodes : [stylesheet];
+        const stylesheetContext = context.clone();
+        for (const node of nodes) {
+            const isStylesheet = node.nodeType === DOM_ELEMENT_NODE &&
+                (this.isXsltElement(node, 'stylesheet') || this.isXsltElement(node, 'transform'));
+            const isPackage = node.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(node, 'package');
+            if (isStylesheet || isPackage) {
+                stylesheetContext.instruction = node;
+                await(isPackage
+                    ? this.xsltPackage(stylesheetContext, node, output)
+                    : this.xsltTransformOrStylesheet(stylesheetContext, node, output));
+            } else {
+                runTask(this.xsltProcessContext(stylesheetContext, node, output));
+            }
+        }
     }
 
     /**
@@ -482,7 +511,7 @@ export class Xslt {
      * @param template The stylesheet document root, as DOM node.
      * @param output If set, the output where the transformation should occur.
      */
-    protected async xsltProcessContext(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltProcessContext(context: ExprContext, template: XNode, output?: XNode): Task {
         if (!context.warningsCallback) {
             context.warningsCallback = this.warningsCallback;
         }
@@ -495,10 +524,10 @@ export class Xslt {
                 !this.isExtensionElementSupported(template)
             ) {
                 // This is an extension element - handle with fallback support
-                await this.xsltExtensionElement(context, template, output);
+                yield this.xsltExtensionElement(context, template, output);
             } else {
                 // Regular literal result element
-                await this.xsltPassThrough(context, template, output);
+                yield this.xsltPassThrough(context, template, output);
             }
         } else {
             let node: XNode,
@@ -507,32 +536,32 @@ export class Xslt {
                 nodes: XNode[];
             switch (template.localName) {
                 case 'apply-imports':
-                    await this.xsltApplyImports(context, template, output);
+                    yield this.xsltApplyImports(context, template, output);
                     break;
                 case 'apply-templates':
-                    await this.xsltApplyTemplates(context, template, output);
+                    yield this.xsltApplyTemplates(context, template, output);
                     break;
                 case 'analyze-string':
-                    await this.xsltAnalyzeString(context, template, output);
+                    yield this.xsltAnalyzeString(context, template, output);
                     break;
                 case 'attribute':
-                    await this.xsltAttribute(context, template, output);
+                    yield this.xsltAttribute(context, template, output);
                     break;
                 case 'attribute-set':
                     // attribute-set declarations are processed during stylesheet initialization
                     // in collectAttributeSets(). This case is skipped.
                     break;
                 case 'break':
-                    await this.xsltBreak(context, template, output);
+                    yield this.xsltBreak(context, template, output);
                     break;
                 case 'call-template':
-                    await this.xsltCallTemplate(context, template, output);
+                    yield this.xsltCallTemplate(context, template, output);
                     break;
                 case 'choose':
-                    await this.xsltChoose(context, template, output);
+                    yield this.xsltChoose(context, template, output);
                     break;
                 case 'comment':
-                    await this.xsltComment(context, template, output);
+                    yield this.xsltComment(context, template, output);
                     break;
                 case 'copy':
                     node = this.xsltCopy(
@@ -541,8 +570,8 @@ export class Xslt {
                         this.isYes(xmlGetAttribute(template, 'copy-namespaces') ?? 'yes')
                     );
                     if (node) {
-                        await this.applyAttributeSets(context, node, xmlGetAttribute(template, 'use-attribute-sets'));
-                        await this.xsltChildNodes(context, template, node);
+                        yield this.applyAttributeSets(context, node, xmlGetAttribute(template, 'use-attribute-sets'));
+                        yield this.xsltChildNodes(context, template, node);
                     }
                     break;
                 case 'copy-of':
@@ -551,7 +580,8 @@ export class Xslt {
                         context,
                         select,
                         output || this.outputDocument,
-                        this.isYes(xmlGetAttribute(template, 'copy-namespaces') ?? 'yes')
+                        this.isYes(xmlGetAttribute(template, 'copy-namespaces') ?? 'yes'),
+                        true
                     );
                     break;
                 case 'accumulator':
@@ -564,10 +594,10 @@ export class Xslt {
                     this.xsltDecimalFormat(context, template);
                     break;
                 case 'evaluate':
-                    await this.xsltEvaluate(context, template, output);
+                    this.xsltEvaluate(context, template, output);
                     break;
                 case 'element':
-                    await this.xsltElement(context, template, output);
+                    yield this.xsltElement(context, template, output);
                     break;
                 case 'fallback':
                     // An unknown instruction runs its `xsl:fallback` children by itself. In an
@@ -579,10 +609,10 @@ export class Xslt {
                     }
                     break;
                 case 'for-each':
-                    await this.xsltForEach(context, template, output);
+                    yield this.xsltForEach(context, template, output);
                     break;
                 case 'for-each-group':
-                    await this.xsltForEachGroup(context, template, output);
+                    yield this.xsltForEachGroup(context, template, output);
                     break;
                 case 'function':
                     // xsl:function is collected during stylesheet initialization
@@ -590,13 +620,13 @@ export class Xslt {
                     this.xsltFunction(template);
                     break;
                 case 'iterate':
-                    await this.xsltIterate(context, template, output);
+                    yield this.xsltIterate(context, template, output);
                     break;
                 case 'try':
-                    await this.xsltTry(context, template, output);
+                    yield this.xsltTry(context, template, output);
                     break;
                 case 'if':
-                    await this.xsltIf(context, template, output);
+                    yield this.xsltIf(context, template, output);
                     break;
                 case 'import':
                 case 'include':
@@ -609,10 +639,10 @@ export class Xslt {
                     // xsl:matching-substring is handled inside xsltAnalyzeString.
                     throw new Error(`<xsl:matching-substring> must be a child of <xsl:analyze-string>.`);
                 case 'message':
-                    await this.xsltMessage(context, template);
+                    yield this.xsltMessage(context, template);
                     break;
                 case 'namespace':
-                    await this.xsltNamespace(context, template, output);
+                    yield this.xsltNamespace(context, template, output);
                     break;
                 case 'namespace-alias':
                     this.xsltNamespaceAlias(template);
@@ -627,10 +657,10 @@ export class Xslt {
                     // xsl:on-non-empty is handled inside xsltConditionalContent, and by the instructions that go through sequences.
                     throw new Error(`<xsl:on-non-empty> is not allowed inside this instruction.`);
                 case 'next-iteration':
-                    await this.xsltNextIteration(context, template);
+                    yield this.xsltNextIteration(context, template);
                     break;
                 case 'next-match':
-                    await this.xsltNextMatch(context, template, output);
+                    yield this.xsltNextMatch(context, template, output);
                     break;
                 case 'number':
                     this.xsltNumber(context, template, output);
@@ -643,11 +673,9 @@ export class Xslt {
                     this.xsltOutput(template);
                     break;
                     case 'package':
-                        await this.xsltPackage(context, template, output);
-                        break;
+                        throw new Error('<xsl:package> must be the document element of a stylesheet.');
                     case 'use-package':
-                        await this.xsltUsePackage(context, template, output);
-                        break;
+                        throw new Error('<xsl:use-package> can only appear as a child of <xsl:package>.');
                     case 'expose':
                         this.xsltExpose(context, template);
                         break;
@@ -655,28 +683,28 @@ export class Xslt {
                         this.xsltAccept(context, template);
                         break;
                     case 'override':
-                        await this.xsltOverride(context, template, output);
+                        this.xsltOverride(context, template, output);
                         break;
                     case 'original':
-                        await this.xsltOriginal(context, template, output);
+                        yield this.xsltOriginal(context, template, output);
                         break;
                 case 'param':
-                    await this.xsltVariable(context, template, false);
+                    yield this.xsltVariable(context, template, false);
                     break;
                 case 'preserve-space':
                     // Already applied to the source documents. See `collectWhitespaceRules`.
                     break;
                 case 'perform-sort':
-                    await this.xsltPerformSort(context, template, output);
+                    yield this.xsltPerformSort(context, template, output);
                     break;
                 case 'processing-instruction':
-                    await this.xsltProcessingInstruction(context, template, output);
+                    yield this.xsltProcessingInstruction(context, template, output);
                     break;
                 case 'result-document':
-                    await this.xsltResultDocument(context, template);
+                    yield this.xsltResultDocument(context, template);
                     break;
                 case 'sequence':
-                    await this.xsltSequence(context, template, output);
+                    yield this.xsltSequence(context, template, output);
                     break;
                 case 'sort':
                     this.xsltSort(context, template);
@@ -686,16 +714,15 @@ export class Xslt {
                     break;
                 case 'stylesheet':
                 case 'transform':
-                    await this.xsltTransformOrStylesheet(context, template, output);
-                    break;
+                    throw new Error(`<xsl:${template.localName}> must be the document element of a stylesheet.`);
                 case 'stream':
-                    await this.xsltStream(context, template, output);
+                    this.xsltStream(context, template, output);
                     break;
                 case 'fork':
-                    await this.xsltFork(context, template, output);
+                    this.xsltFork(context, template, output);
                     break;
                 case 'merge':
-                    await this.xsltMerge(context, template, output);
+                    this.xsltMerge(context, template, output);
                     break;
                 case 'mode':
                     // xsl:mode declaration (XSLT 3.0)
@@ -704,29 +731,29 @@ export class Xslt {
                     }
                     break;
                 case 'template':
-                    await this.xsltTemplate(context, template, output);
+                    yield this.xsltTemplate(context, template, output);
                     break;
                 case 'text':
                     this.xsltText(context, template, output);
                     break;
                 case 'value-of':
-                    await this.xsltValueOf(context, template, output);
+                    yield this.xsltValueOf(context, template, output);
                     break;
                 case 'variable':
-                    await this.xsltVariable(context, template, true);
+                    yield this.xsltVariable(context, template, true);
                     break;
                 case 'when':
                     // xsl:when is handled inside xsltChoose. If we reach here,
                     // it means the element was used outside of xsl:choose.
                     throw new Error(`<xsl:when> must be a child of <xsl:choose>.`);
                 case 'map':
-                    await this.xsltMap(context, template, output);
+                    yield this.xsltMap(context, template, output);
                     break;
                 case 'map-entry':
-                    await this.xsltMapEntry(context, template, output);
+                    yield this.xsltMapEntry(context, template, output);
                     break;
                 case 'where-populated':
-                    await this.xsltWherePopulated(context, template, output);
+                    yield this.xsltWherePopulated(context, template, output);
                     break;
                 case 'with-param':
                     // xsl:with-param is handled inside xsltWithParam called from
@@ -735,7 +762,7 @@ export class Xslt {
                     throw new Error(`<xsl:with-param> must be a child of <xsl:call-template> or <xsl:apply-templates>.`);
                 default:
                     // Unknown XSLT element - handle according to forwards-compatible mode (Section 2.5)
-                    await this.xsltUnknownInstruction(context, template, output);
+                    yield this.xsltUnknownInstruction(context, template, output);
             }
         }
     }
@@ -753,7 +780,7 @@ export class Xslt {
      * @param template The unknown XSLT instruction element
      * @param output The output node
      */
-    protected async xsltUnknownInstruction(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
+    protected *xsltUnknownInstruction(context: ExprContext, template: XNode, output?: XNode): Task {
         const elementName = `xsl:${template.localName}`;
 
         const version = this.forwardsCompatible ? this.version : context.xsltVersion || '1.0';
@@ -767,7 +794,7 @@ export class Xslt {
         if (!isTopLevel && version !== '1.0') {
             const fallbacks = this.getFallbackElements(template);
             if (fallbacks.length > 0) {
-                await this.executeFallbacks(context, fallbacks, output);
+                yield this.executeFallbacks(context, fallbacks, output);
                 return;
             }
         }
@@ -790,7 +817,7 @@ export class Xslt {
      * @param output The output. Only used if there's no corresponding output node already defined.
      * @protected
      */
-    protected async xsltApplyTemplates(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltApplyTemplates(context: ExprContext, template: XNode, output?: XNode): Task {
         const select = xmlGetAttribute(template, 'select');
         const nodes: XNode[] = select
         ? this.xPath.xPathEvalItems(select, context)
@@ -801,13 +828,13 @@ export class Xslt {
 
         if (nodes.length === 0) {
             if (onEmpty) {
-                await this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
+                yield this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
             }
             return;
         }
 
         if (onNonEmpty) {
-            await this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
+            yield this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
             return;
         }
 
@@ -828,8 +855,8 @@ export class Xslt {
 
         // The templates executed for each selected node have the values of the
         // xsl:with-param elements, but not the variables of this template.
-        const paramContext = await this.xsltWithParam(context, template);
-        await this.applyTemplateRules(sortContext.nodeList, expandedTemplates, effectiveMode, paramContext, output);
+        const paramContext = yield this.xsltWithParam(context, template);
+        yield this.applyTemplateRules(sortContext.nodeList, expandedTemplates, effectiveMode, paramContext, output);
     }
 
     /**
@@ -840,13 +867,13 @@ export class Xslt {
      * @param context The context, with the parameters for the templates.
      * @param output The output node.
      */
-    private async applyTemplateRules(
+    private *applyTemplateRules(
         nodes: XNode[],
         templates: TemplatePriorityInterface[],
         mode: string | null,
         context: ExprContext,
         output?: XNode
-    ): Promise<void> {
+    ): Task {
         for (let i = 0; i < nodes.length; ++i) {
             const node = nodes[i];
             const nodeContext = context.clone([node], 0);
@@ -864,7 +891,7 @@ export class Xslt {
             }
 
             if (selection.selectedTemplate) {
-                await this.executeTemplateRule(
+                yield this.executeTemplateRule(
                     selection,
                     mode,
                     node,
@@ -872,7 +899,7 @@ export class Xslt {
                     output
                 );
             } else {
-                await this.executeBuiltInRule(node, templates, mode, context, output);
+                yield this.executeBuiltInRule(node, templates, mode, context, output);
             }
         }
     }
@@ -914,7 +941,7 @@ export class Xslt {
      * @param template The apply-imports template node.
      * @param output The output node.
      */
-    protected async xsltApplyImports(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltApplyImports(context: ExprContext, template: XNode, output?: XNode): Task {
         // Check if we're within a template execution
         if (this.currentTemplateStack.length === 0) {
             throw new Error('<xsl:apply-imports> can only be used within a template');
@@ -941,7 +968,7 @@ export class Xslt {
         // Create a context for the current node to use with template selection
         const nodeContext = context.clone([currentNode], 0);
 
-        const importedContext = await this.xsltWithParam(context, template);
+        const importedContext = yield this.xsltWithParam(context, template);
 
         // Select best matching template from imported stylesheets
         const selection = selectBestTemplate(
@@ -953,11 +980,11 @@ export class Xslt {
         );
 
         if (selection.selectedTemplate) {
-            await this.executeTemplateRule(selection, currentMode, currentNode, importedContext, output);
+            yield this.executeTemplateRule(selection, currentMode, currentNode, importedContext, output);
         } else {
             // The built-in templates are treated as if they were imported (XSLT 1.0 section 2.7).
             const templates = this.collectTemplates(currentTemplateContext.template, currentMode);
-            await this.executeBuiltInRule(currentNode, templates, currentMode, importedContext, output);
+            yield this.executeBuiltInRule(currentNode, templates, currentMode, importedContext, output);
         }
     }
 
@@ -969,7 +996,7 @@ export class Xslt {
      * @param template The next-match template node.
      * @param output The output node.
      */
-    protected async xsltNextMatch(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltNextMatch(context: ExprContext, template: XNode, output?: XNode): Task {
         const current = this.currentTemplateStack[this.currentTemplateStack.length - 1];
         const currentNode = context.nodeList[context.position];
         // Instructions such as `xsl:for-each` change the current node, and leave no current rule.
@@ -989,7 +1016,7 @@ export class Xslt {
             this.xPath,
             this.warningsCallback
         );
-        const nextContext = await this.xsltWithParam(context, template);
+        const nextContext = yield this.xsltWithParam(context, template);
 
         if (nextRules.length > 0) {
             const [rule] = nextRules;
@@ -998,9 +1025,9 @@ export class Xslt {
                 selectedRule: rule,
                 originalComponent: rule.originalComponent
             };
-            await this.executeTemplateRule(selection, current.mode, currentNode, nextContext, output);
+            yield this.executeTemplateRule(selection, current.mode, currentNode, nextContext, output);
         } else {
-            await this.executeBuiltInRule(currentNode, templates, current.mode, nextContext, output);
+            yield this.executeBuiltInRule(currentNode, templates, current.mode, nextContext, output);
         }
     }
 
@@ -1012,13 +1039,13 @@ export class Xslt {
      * @param context The context to execute the template in.
      * @param output The output node.
      */
-    private async executeTemplateRule(
+    private *executeTemplateRule(
         selection: Pick<TemplateSelectionResultInterface, 'selectedTemplate' | 'selectedRule' | 'originalComponent'>,
         mode: string | null,
         node: XNode,
         context: ExprContext,
         output?: XNode
-    ): Promise<void> {
+    ): Task {
         const template = selection.selectedTemplate;
         this.currentTemplateStack.push({ template, rule: selection.selectedRule, mode, node });
 
@@ -1030,7 +1057,7 @@ export class Xslt {
         }
 
         try {
-            await this.xsltChildNodes(context, template, output);
+            yield this.xsltChildNodes(context, template, output);
         } finally {
             this.currentTemplateStack.pop();
             this.currentOverrideContext = previousOverrideContext;
@@ -1048,13 +1075,13 @@ export class Xslt {
      * @param context The context, with the parameters to pass on.
      * @param output The output node.
      */
-    private async executeBuiltInRule(
+    private *executeBuiltInRule(
         node: XNode,
         templates: TemplatePriorityInterface[],
         mode: string | null,
         context: ExprContext,
         output?: XNode
-    ): Promise<void> {
+    ): Task {
         const onNoMatch = this.onNoMatch.get(mode ?? '') ?? 'text-only-copy';
         const isDocument = node.nodeType === DOM_DOCUMENT_NODE || node.nodeType === DOM_DOCUMENT_FRAGMENT_NODE;
         const isElement = node.nodeType === DOM_ELEMENT_NODE;
@@ -1104,9 +1131,9 @@ export class Xslt {
             const attributes = node.childNodes.filter(
                 (child) => child.nodeType === DOM_ATTRIBUTE_NODE && !isNamespaceDeclaration(child)
             );
-            await this.applyTemplateRules(attributes, templates, mode, childContext, output);
+            yield this.applyTemplateRules(attributes, templates, mode, childContext, output);
         }
-        await this.applyTemplateRules(this.getChildNodesToProcess(node), templates, mode, childContext, output);
+        yield this.applyTemplateRules(this.getChildNodesToProcess(node), templates, mode, childContext, output);
     }
 
     /**
@@ -1116,11 +1143,11 @@ export class Xslt {
      * @param output The output. Only used if there's no corresponding output node already defined.
      * @protected
      */
-    protected async xsltAttribute(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltAttribute(context: ExprContext, template: XNode, output?: XNode): Task {
         const nameExpr = xmlGetAttribute(template, 'name');
         const name = this.xsltAttributeValue(nameExpr, context);
 
-        const value = await this.evaluateNodeText(context, template, 'XTSE0840', xmlValueLegacyBehavior);
+        const value = yield this.evaluateNodeText(context, template, 'XTSE0840', xmlValueLegacyBehavior);
 
         if (output) {
             domSetAttribute(output, name, value);
@@ -1148,11 +1175,11 @@ export class Xslt {
      * @param template The template.
      * @param output The output, used when a fragment is passed by a previous step.
      */
-    protected async xsltCallTemplate(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltCallTemplate(context: ExprContext, template: XNode, output?: XNode): Task {
         const name = xmlGetAttribute(template, 'name');
         const top = template.ownerDocument.documentElement;
 
-        const paramContext = await this.xsltWithParam(context, template);
+        const paramContext = yield this.xsltWithParam(context, template);
 
         // First, check for overridden named templates from used packages
         let foundTemplate: XNode | null = null;
@@ -1170,7 +1197,7 @@ export class Xslt {
 
         // If found in accepted components (possibly overridden), use it
         if (foundTemplate) {
-            await this.xsltChildNodes(paramContext, foundTemplate, output);
+            yield this.xsltChildNodes(paramContext, foundTemplate, output);
             return;
         }
 
@@ -1190,7 +1217,7 @@ export class Xslt {
         }
 
         if (bestTemplate) {
-            await this.xsltChildNodes(paramContext, bestTemplate, output);
+            yield this.xsltChildNodes(paramContext, bestTemplate, output);
             return;
         }
 
@@ -1204,7 +1231,7 @@ export class Xslt {
                 this.isXsltElement(childNode, 'template') &&
                 domGetAttributeValue(childNode, 'name') === name
             ) {
-                await this.xsltChildNodes(paramContext, childNode, output);
+                yield this.xsltChildNodes(paramContext, childNode, output);
                 break;
             }
         }
@@ -1217,7 +1244,7 @@ export class Xslt {
      * @param template The template.
      * @param output The output. Only used if there's no corresponding output node already defined.
      */
-    protected async xsltChoose(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltChoose(context: ExprContext, template: XNode, output?: XNode): Task {
         for (const childNode of template.childNodes) {
             if (childNode.nodeType !== DOM_ELEMENT_NODE) {
                 continue;
@@ -1226,11 +1253,11 @@ export class Xslt {
             if (this.isXsltElement(childNode, 'when')) {
                 const test = xmlGetAttribute(childNode, 'test');
                 if (this.xPath.xPathEval(test, context).booleanValue()) {
-                    await this.xsltChildNodes(context, childNode, output);
+                    yield this.xsltChildNodes(context, childNode, output);
                     break;
                 }
             } else if (this.isXsltElement(childNode, 'otherwise')) {
-                await this.xsltChildNodes(context, childNode, output);
+                yield this.xsltChildNodes(context, childNode, output);
                 break;
             }
         }
@@ -1320,9 +1347,9 @@ export class Xslt {
      * @param template The template.
      * @param output The output. Only used if there's no corresponding output node already defined.
      */
-    protected async xsltComment(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltComment(context: ExprContext, template: XNode, output?: XNode): Task {
         // A comment can't have "--", nor end in "-" (XSLT 1.0 section 7.4).
-        const commentData = (await this.evaluateNodeText(context, template, 'XTSE0940')).replace(/-(?=-|$)/g, '- ');
+        const commentData = (yield this.evaluateNodeText(context, template, 'XTSE0940')).replace(/-(?=-|$)/g, '- ');
         const commentNode = domCreateComment(this.outputDocument, commentData);
         const resolvedOutput = output || this.outputDocument;
         resolvedOutput.appendChild(commentNode);
@@ -1334,7 +1361,7 @@ export class Xslt {
      * @param template The template.
      * @param output The output. Only used if there's no corresponding output node already defined.
      */
-    protected async xsltProcessingInstruction(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltProcessingInstruction(context: ExprContext, template: XNode, output?: XNode): Task {
         // Get the target name (required)
         const nameExpr = xmlGetAttribute(template, 'name');
         if (!nameExpr) {
@@ -1359,7 +1386,7 @@ export class Xslt {
         }
 
         // "?>" would end the processing instruction (XSLT 1.0 section 7.3).
-        const data = (await this.evaluateNodeText(context, template, 'XTSE0880')).replace(/\?>/g, '? >');
+        const data = (yield this.evaluateNodeText(context, template, 'XTSE0880')).replace(/\?>/g, '? >');
 
         // Create processing instruction node
         const pi = domCreateProcessingInstruction(this.outputDocument, target, data);
@@ -1598,7 +1625,7 @@ export class Xslt {
      * @param context The Expression Context.
      * @param template The template.
      */
-    protected async xsltElement(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltElement(context: ExprContext, template: XNode, output?: XNode): Task {
         const nameExpr = xmlGetAttribute(template, 'name');
         const name = this.xsltAttributeValue(nameExpr, context);
         const node = domCreateElement(this.outputDocument, name);
@@ -1606,7 +1633,7 @@ export class Xslt {
         // Apply attribute sets first (they can be overridden by child attributes)
         const useAttributeSets = xmlGetAttribute(template, 'use-attribute-sets');
         if (useAttributeSets) {
-            await this.applyAttributeSets(context, node, useAttributeSets);
+            yield this.applyAttributeSets(context, node, useAttributeSets);
         }
 
         // node.transformedNodeName = name;
@@ -1618,7 +1645,7 @@ export class Xslt {
         // The element becomes the output node of the source node.
         // context.nodeList[context.position].outputNode = node;
         const clonedContext = context.clone();
-        await this.xsltChildNodes(clonedContext, template, node);
+        yield this.xsltChildNodes(clonedContext, template, node);
     }
 
     /**
@@ -1763,7 +1790,7 @@ export class Xslt {
      * @param template The template.
      * @param output The output.
      */
-    protected async xsltForEach(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltForEach(context: ExprContext, template: XNode, output?: XNode): Task {
         const select = xmlGetAttribute(template, 'select');
         const nodes = this.xPath.xPathEvalItems(select, context);
         const onEmpty = this.findConditionalChild(template, 'on-empty');
@@ -1771,13 +1798,13 @@ export class Xslt {
 
         if (nodes.length === 0) {
             if (onEmpty) {
-                await this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
+                yield this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
             }
             return;
         }
 
         if (onNonEmpty) {
-            await this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
+            yield this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
             return;
         }
 
@@ -1789,7 +1816,7 @@ export class Xslt {
         this.xsltSort(sortContext, template, context);
 
         for (let i = 0; i < sortContext.contextSize(); ++i) {
-            await this.xsltChildNodesExcludingConditional(
+            yield this.xsltChildNodesExcludingConditional(
                 sortContext.clone(sortContext.nodeList, i),
                 template,
                 output
@@ -1807,7 +1834,7 @@ export class Xslt {
      * @param template The template.
      * @param output The output.
      */
-    protected async xsltForEachGroup(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltForEachGroup(context: ExprContext, template: XNode, output?: XNode): Task {
         const select = xmlGetAttribute(template, 'select');
         const groupBy = xmlGetAttribute(template, 'group-by');
         const groupAdjacent = xmlGetAttribute(template, 'group-adjacent');
@@ -1833,7 +1860,7 @@ export class Xslt {
         const items = this.xPath.xPathEvalItems(select, context);
         if (items.length === 0) {
             if (onEmpty) {
-                await this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
+                yield this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
             }
             return;
         }
@@ -1854,7 +1881,7 @@ export class Xslt {
         }
 
         if (onNonEmpty) {
-            await this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
+            yield this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
             return;
         }
 
@@ -1876,7 +1903,7 @@ export class Xslt {
 
         // Process each group
         for (const groupContext of createGroupContexts(order.map((index) => groups[index]))) {
-            await this.xsltChildNodesExcludingConditional(groupContext, template, output);
+            yield this.xsltChildNodesExcludingConditional(groupContext, template, output);
         }
     }
 
@@ -2052,7 +2079,7 @@ export class Xslt {
      * @param template The template.
      * @param output The output.
      */
-    protected async xsltIterate(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltIterate(context: ExprContext, template: XNode, output?: XNode): Task {
         const select = xmlGetAttribute(template, 'select');
         if (!select) {
             throw new Error('<xsl:iterate> requires a select attribute.');
@@ -2080,7 +2107,7 @@ export class Xslt {
             if (!name) {
                 throw new Error('<xsl:param> in <xsl:iterate> requires a name attribute.');
             }
-            parameters.set(name, await this.computeVariable(initialContext, paramElement));
+            parameters.set(name, yield this.computeVariable(initialContext, paramElement));
             initialContext.setVariable(name, parameters.get(name));
         }
 
@@ -2090,7 +2117,7 @@ export class Xslt {
             const iteration = { isBroken: false, parameters: new Map(parameters) };
             iterationContext.iteration = iteration;
 
-            await this.xsltSequenceConstructor(iterationContext, body, output);
+            yield this.xsltSequenceConstructor(iterationContext, body, output);
 
             if (iteration.isBroken) {
                 return;
@@ -2102,7 +2129,7 @@ export class Xslt {
             // It has the context item of the xsl:iterate instruction
             const completionContext = context.clone();
             parameters.forEach((value, name) => completionContext.setVariable(name, value));
-            await this.xsltChildNodes(completionContext, onCompletion, output);
+            yield this.xsltChildNodes(completionContext, onCompletion, output);
         }
     }
 
@@ -2112,7 +2139,7 @@ export class Xslt {
      * @param context The Expression Context.
      * @param template The `xsl:next-iteration` element.
      */
-    protected async xsltNextIteration(context: ExprContext, template: XNode) {
+    protected *xsltNextIteration(context: ExprContext, template: XNode): Task {
         this.checkIsLastInIterate(template);
 
         // The new values are computed with the current ones
@@ -2131,7 +2158,7 @@ export class Xslt {
                     `<xsl:next-iteration>: the <xsl:iterate> around it has no parameter "${name}".`
                 );
             }
-            parameters.set(name, await this.computeVariable(context, child));
+            parameters.set(name, yield this.computeVariable(context, child));
         }
     }
 
@@ -2142,11 +2169,11 @@ export class Xslt {
      * @param template The `xsl:break` element.
      * @param output The output.
      */
-    protected async xsltBreak(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltBreak(context: ExprContext, template: XNode, output?: XNode): Task {
         this.checkIsLastInIterate(template);
 
         const { iteration } = context;
-        await this.writeSelectOrContent(context, template, output, 'XTSE3125');
+        yield this.writeSelectOrContent(context, template, output, 'XTSE3125');
         iteration.isBroken = true;
     }
 
@@ -2154,18 +2181,18 @@ export class Xslt {
      * Writes the value of the `select` attribute of an instruction, or its content.
      * @param errorCode The code of the error if there are both.
      */
-    private async writeSelectOrContent(
+    private *writeSelectOrContent(
         context: ExprContext,
         template: XNode,
         output: XNode | undefined,
         errorCode: string
-    ): Promise<void> {
+    ): Task {
         const select = xmlGetAttribute(template, 'select');
         if (select) {
             this.rejectSelectWithContent(template, errorCode);
             this.writeItems(context, select, output || this.outputDocument);
         } else {
-            await this.xsltChildNodes(context, template, output);
+            yield this.xsltChildNodes(context, template, output);
         }
     }
 
@@ -2217,10 +2244,10 @@ export class Xslt {
      * @param template The `xsl:where-populated` element.
      * @param output The output.
      */
-    protected async xsltWherePopulated(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltWherePopulated(context: ExprContext, template: XNode, output?: XNode): Task {
         const destination = output || this.outputDocument;
         const fragment = this.createOutputFragment(destination);
-        await this.xsltChildNodes(context, template, fragment);
+        yield this.xsltChildNodes(context, template, fragment);
         this.moveNodes(fragment, destination, (node) => !this.isEmptyNode(node));
     }
 
@@ -2231,9 +2258,9 @@ export class Xslt {
      * @param template The `xsl:map` element.
      * @param output The output.
      */
-    protected async xsltMap(context: ExprContext, template: XNode, output?: XNode) {
-        const fragment = domCreateDocumentFragment(this.outputDocument);
-        await this.xsltChildNodes(context, template, fragment);
+    protected *xsltMap(context: ExprContext, template: XNode, output?: XNode): Task {
+        const fragment = this.createSequenceFragment();
+        yield this.xsltChildNodes(context, template, fragment);
 
         const result = Object.assign(Object.create(null), { __isMap: true });
         for (const item of this.getItems(fragment)) {
@@ -2259,7 +2286,7 @@ export class Xslt {
      * @param template The `xsl:map-entry` element.
      * @param output The output.
      */
-    protected async xsltMapEntry(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltMapEntry(context: ExprContext, template: XNode, output?: XNode): Task {
         const keyExpression = xmlGetAttribute(template, 'key');
         if (!keyExpression) {
             throw new XPathDynamicError('XTSE0010', `<${template.nodeName}> requires a key attribute.`);
@@ -2275,8 +2302,8 @@ export class Xslt {
             this.rejectSelectWithContent(template, 'XTSE3280');
             items = this.xPath.xPathEvalSequence(select, context);
         } else {
-            const fragment = domCreateDocumentFragment(this.outputDocument);
-            await this.xsltChildNodes(context, template, fragment);
+            const fragment = this.createSequenceFragment();
+            yield this.xsltChildNodes(context, template, fragment);
             items = this.takeItems(fragment);
         }
 
@@ -2314,7 +2341,23 @@ export class Xslt {
     private createOutputFragment(destination: XNode): XNode {
         const fragment = domCreateDocumentFragment(this.outputDocument);
         fragment.parentNode = destination;
+        if (this.sequenceFragments.has(destination)) {
+            this.sequenceFragments.add(fragment);
+        }
         return fragment;
+    }
+
+    /** Creates a fragment for the items of a sequence, which can have original nodes, not only copies. */
+    private createSequenceFragment(): XNode {
+        const fragment = domCreateDocumentFragment(this.outputDocument);
+        this.sequenceFragments.add(fragment);
+        return fragment;
+    }
+
+    /** The original node that a node of a sequence fragment stands for, if any, or the node itself. */
+    private getOriginalNode(node: XNode): XNode {
+        const item = this.writtenItems.get(node)?.item;
+        return item instanceof XNode ? item : node;
     }
 
     /** Moves the nodes of a fragment to the end of an output node, except those that a filter rejects. */
@@ -2334,6 +2377,7 @@ export class Xslt {
 
     /** Whether a node has no content: no children, except empty text, or an empty value. */
     private isEmptyNode(node: XNode): boolean {
+        node = this.getOriginalNode(node);
         if (node.nodeType !== DOM_ELEMENT_NODE) {
             return !node.nodeValue || this.writtenItems.get(node)?.nodeValue === '';
         }
@@ -2348,7 +2392,7 @@ export class Xslt {
      * @param template The template.
      * @param output The output.
      */
-    protected async xsltTry(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltTry(context: ExprContext, template: XNode, output?: XNode): Task {
         const tryBodyNodes = Array.from(template.childNodes || []).filter(
             (node) => node.nodeType === DOM_ELEMENT_NODE &&
                      !this.isXsltElement(node as XNode, 'catch')
@@ -2362,7 +2406,7 @@ export class Xslt {
         try {
             // Execute try body
             for (const bodyNode of tryBodyNodes) {
-                await this.xsltProcessContext(context, bodyNode, output);
+                yield this.xsltProcessContext(context, bodyNode, output);
             }
         } catch (error: any) {
             const errorCode = this.getErrorCode(error);
@@ -2378,7 +2422,7 @@ export class Xslt {
 
                 if (caught) {
                     // Execute catch block body (but not the catch element itself)
-                    await this.xsltChildNodes(context, catchElement, output);
+                    yield this.xsltChildNodes(context, catchElement, output);
                     return; // Successfully caught, stop processing further catch blocks
                 }
             }
@@ -2439,7 +2483,7 @@ export class Xslt {
      * @param template The template.
      * @param output The output.
      */
-    protected async xsltEvaluate(context: ExprContext, template: XNode, output?: XNode) {
+    protected xsltEvaluate(context: ExprContext, template: XNode, output?: XNode) {
         const xpathAttr = xmlGetAttribute(template, 'xpath');
         if (!xpathAttr) {
             throw new Error('<xsl:evaluate> requires an xpath attribute.');
@@ -2482,10 +2526,10 @@ export class Xslt {
      * @param template The template.
      * @param output The output.
      */
-    protected async xsltIf(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltIf(context: ExprContext, template: XNode, output?: XNode): Task {
         const test = xmlGetAttribute(template, 'test');
         if (this.xPath.xPathEval(test, context).booleanValue()) {
-            await this.xsltChildNodes(context, template, output);
+            yield this.xsltChildNodes(context, template, output);
         }
     }
 
@@ -2889,12 +2933,12 @@ export class Xslt {
                 if (this.isXsltElement(child, 'accept')) {
                     this.xsltAccept(context, child);
                 } else if (this.isXsltElement(child, 'override')) {
-                    await this.xsltOverride(context, child, output);
+                    this.xsltOverride(context, child, output);
                 }
             }
 
             // Register accepted variables in the context
-            await this.registerAcceptedVariables(context);
+            this.registerAcceptedVariables(context);
 
             // Refresh function registry so accepted/overridden functions are available
             this.registerUserDefinedFunctionsInContext(context);
@@ -3101,7 +3145,7 @@ export class Xslt {
          * Implements <xsl:override> (XSLT 3.0 Section 3.7.2).
          * Overrides components from a used package.
          */
-        protected async xsltOverride(context: ExprContext, template: XNode, output?: XNode) {
+        protected xsltOverride(context: ExprContext, template: XNode, output?: XNode) {
             if (!this.currentPackage) {
                 throw new Error('<xsl:override> can only appear as a child of <xsl:use-package>.');
             }
@@ -3312,7 +3356,7 @@ export class Xslt {
          * Implements <xsl:original> (XSLT 3.0 Section 3.7.2).
          * Calls the original component from within an override.
          */
-        protected async xsltOriginal(context: ExprContext, template: XNode, output?: XNode) {
+        protected *xsltOriginal(context: ExprContext, template: XNode, output?: XNode): Task {
             // Check if we're within an override context
             if (!this.currentOverrideContext && this.currentTemplateStack.length > 0) {
                 const currentTemplate = this.currentTemplateStack[this.currentTemplateStack.length - 1].template;
@@ -3332,7 +3376,7 @@ export class Xslt {
             switch (originalComponent.type) {
                 case 'template':
                     // Execute the original template's children
-                    await this.xsltChildNodes(context, originalNode, output);
+                    yield this.xsltChildNodes(context, originalNode, output);
                     break;
 
                 case 'function':
@@ -3342,13 +3386,13 @@ export class Xslt {
 
                 case 'variable':
                     // For variables, execute the original variable definition
-                    await this.xsltVariable(context, originalNode, true);
+                    yield this.xsltVariable(context, originalNode, true);
                     break;
 
                 case 'attribute-set':
                     // For attribute-sets, apply the original attribute set
                     if (originalComponent.name && output) {
-                        await this.applyAttributeSets(context, output, originalComponent.name);
+                        yield this.applyAttributeSets(context, output, originalComponent.name);
                     }
                     break;
 
@@ -3496,17 +3540,17 @@ export class Xslt {
      * @param template The xsl:stream element.
      * @param output The output node.
      */
-    protected async xsltStream(context: ExprContext, template: XNode, output?: XNode) {
+    protected xsltStream(context: ExprContext, template: XNode, output?: XNode): void {
         // Update streaming processor with current version
         this.streamingProcessor.setVersion(this.version);
 
         // Create child processor callback
         const childProcessor: StreamingChildProcessor = {
-            processChildren: (ctx, tmpl, out) => this.xsltChildNodes(ctx, tmpl, out),
+            processChildren: (ctx, tmpl, out) => runTask(this.xsltChildNodes(ctx, tmpl, out)),
             isXsltElement: (node, name) => this.isXsltElement(node, name)
         };
 
-        await this.streamingProcessor.processStream(context, template, output, childProcessor);
+        this.streamingProcessor.processStream(context, template, output, childProcessor);
     }
 
     /**
@@ -3516,14 +3560,14 @@ export class Xslt {
      * @param template The xsl:fork element.
      * @param output The output node.
      */
-    protected async xsltFork(context: ExprContext, template: XNode, output?: XNode) {
+    protected xsltFork(context: ExprContext, template: XNode, output?: XNode): void {
         // Create child processor callback
         const childProcessor: StreamingChildProcessor = {
-            processChildren: (ctx, tmpl, out) => this.xsltChildNodes(ctx, tmpl, out),
+            processChildren: (ctx, tmpl, out) => runTask(this.xsltChildNodes(ctx, tmpl, out)),
             isXsltElement: (node, name) => this.isXsltElement(node, name)
         };
 
-        await this.streamingProcessor.processFork(context, template, output, childProcessor);
+        this.streamingProcessor.processFork(context, template, output, childProcessor);
     }
 
     /**
@@ -3533,17 +3577,17 @@ export class Xslt {
      * @param template The xsl:merge element.
      * @param output The output node.
      */
-    protected async xsltMerge(context: ExprContext, template: XNode, output?: XNode) {
+    protected xsltMerge(context: ExprContext, template: XNode, output?: XNode): void {
         // Update streaming processor with current version
         this.streamingProcessor.setVersion(this.version);
 
         // Create child processor callback
         const childProcessor: StreamingChildProcessor = {
-            processChildren: (ctx, tmpl, out) => this.xsltChildNodes(ctx, tmpl, out),
+            processChildren: (ctx, tmpl, out) => runTask(this.xsltChildNodes(ctx, tmpl, out)),
             isXsltElement: (node, name) => this.isXsltElement(node, name)
         };
 
-        await this.streamingProcessor.processMerge(context, template, output, childProcessor);
+        this.streamingProcessor.processMerge(context, template, output, childProcessor);
     }
 
     /**
@@ -3624,11 +3668,11 @@ export class Xslt {
      * @param context The Expression Context.
      * @param template The `<xsl:message>` node.
      */
-    protected async xsltMessage(context: ExprContext, template: XNode) {
+    protected *xsltMessage(context: ExprContext, template: XNode): Task {
         // The message is the value of `select`, since XSLT 2.0, followed by the content.
         const select = this.isXslt10(context) ? null : xmlGetAttribute(template, 'select');
         const documentFragment = domCreateDocumentFragment(this.outputDocument);
-        await this.xsltChildNodes(context, template, documentFragment);
+        yield this.xsltChildNodes(context, template, documentFragment);
         const messageText = (select ? this.evaluateSelectText(context, select) : '') + xmlValue(documentFragment);
 
         // Check the terminate attribute
@@ -4241,7 +4285,7 @@ export class Xslt {
      * @param output The output. In general, a fragment that will be used by
      *               the caller.
      */
-    protected async xsltTemplate(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltTemplate(context: ExprContext, template: XNode, output?: XNode): Task {
         // If `<xsl:template>` is executed outside `<xsl:apply-templates>`,
         // only one match is accepted per level (or per context here).
         if (!context.inApplyTemplates && context.baseTemplateMatched) {
@@ -4262,7 +4306,7 @@ export class Xslt {
             }
 
             const templateContext = context.clone(nodes, 0);
-            await this.xsltChildNodes(templateContext, template, output);
+            yield this.xsltChildNodes(templateContext, template, output);
         }
     }
 
@@ -4488,13 +4532,18 @@ export class Xslt {
                     (this.isXsltElement(child, 'template') || this.isXsltElement(child, 'function'))
                 );
                 if (!isCollected) {
-                    await this.xsltProcessContext(contextClone, child, output);
+                    if (child.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(child, 'use-package')) {
+                        contextClone.instruction = child;
+                        await this.xsltUsePackage(contextClone, child, output);
+                    } else {
+                        runTask(this.xsltProcessContext(contextClone, child, output));
+                    }
                 }
             }
         }
 
         contextClone.globalContext = contextClone;
-        await this.xsltGlobalVariables(contextClone, globalVariables, output);
+        runTask(this.xsltGlobalVariables(contextClone, globalVariables, output));
 
         // The parameters given by the user can also be parameters of the first template.
         const initialParameters = new Map<string, NodeValue>();
@@ -4566,18 +4615,18 @@ export class Xslt {
                 contextClone.baseTemplateMatched = true;
                 const templateContext = initialContext.clone([rootNode], 0);
 
-                await this.executeTemplateRule(
+                runTask(this.executeTemplateRule(
                     { selectedTemplate: winner.priority.template, selectedRule: winner.priority },
                     null,
                     rootNode,
                     templateContext,
                     output
-                );
+                ));
             } else {
                 // No template matched the root context.
                 // Apply the built-in template: recursively process descendants at any depth.
                 if (rootNode) {
-                    await this.executeBuiltInRule(rootNode, expandedTemplates, null, initialContext, output);
+                    runTask(this.executeBuiltInRule(rootNode, expandedTemplates, null, initialContext, output));
                 }
             }
         }
@@ -4595,7 +4644,7 @@ export class Xslt {
      * @param declarations The top-level `xsl:variable` and `xsl:param` elements, in document order.
      * @param output The output node.
      */
-    private async xsltGlobalVariables(context: ExprContext, declarations: XNode[], output?: XNode): Promise<void> {
+    private *xsltGlobalVariables(context: ExprContext, declarations: XNode[], output?: XNode): Task {
         let pending = declarations;
 
         while (pending.length > 0) {
@@ -4605,7 +4654,7 @@ export class Xslt {
 
             for (const declaration of pending) {
                 try {
-                    await this.xsltProcessContext(context, declaration, output);
+                    yield this.xsltProcessContext(context, declaration, output);
                 } catch (error) {
                     const match = /Unresolved variable reference: \$(\S+)/.exec(error?.message ?? '');
                     if (error?.code !== 'XPST0008' || !match || !pendingNames.has(match[1])) {
@@ -4642,11 +4691,11 @@ export class Xslt {
      * @param template The `xsl:value-of` element.
      * @param output The output node.
      */
-    protected async xsltValueOf(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltValueOf(context: ExprContext, template: XNode, output?: XNode): Task {
         const select = xmlGetAttribute(template, 'select');
         const value = this.isXslt10(context)
             ? this.valueOf10(context, select)
-            : await this.valueOf20(context, template, select);
+            : yield this.valueOf20(context, template, select);
 
         const node = domCreateTextNode(this.outputDocument, value);
         // XSLT 1.0 section 16.4: disable-output-escaping is an attribute of
@@ -4680,7 +4729,7 @@ export class Xslt {
      * The XSLT 2.0+ value of an `xsl:value-of`: every item of the sequence,
      * as a string, joined with the separator.
      */
-    private async valueOf20(context: ExprContext, template: XNode, select: string): Promise<string> {
+    private *valueOf20(context: ExprContext, template: XNode, select: string): Task<string> {
         const separator = this.evaluateSeparator(context, template);
 
         if (select) {
@@ -4694,7 +4743,7 @@ export class Xslt {
             return items.map((item) => this.itemToString(item)).join(separator ?? ' ');
         }
 
-        return await this.evaluateContentText(context, template, separator);
+        return yield this.evaluateContentText(context, template, separator);
     }
 
     /** Whether the stylesheet is processed as version 1.0. */
@@ -4745,12 +4794,12 @@ export class Xslt {
      * @param errorCode The code of the error for having both `select` and content.
      * @param toText Gives the text of the content, when there is no `separator`.
      */
-    private async evaluateNodeText(
+    private *evaluateNodeText(
         context: ExprContext,
         template: XNode,
         errorCode: string,
         toText: (content: XNode) => string = xmlValue
-    ): Promise<string> {
+    ): Task<string> {
         if (!this.isXslt10(context)) {
             const separator = this.isXsltElement(template, 'attribute')
                 ? this.evaluateSeparator(context, template)
@@ -4761,12 +4810,12 @@ export class Xslt {
                 return this.evaluateSelectText(context, select, separator);
             }
             if (separator !== undefined) {
-                return await this.evaluateContentText(context, template, separator);
+                return yield this.evaluateContentText(context, template, separator);
             }
         }
 
         const fragment = domCreateDocumentFragment(this.outputDocument);
-        await this.xsltChildNodes(context, template, fragment);
+        yield this.xsltChildNodes(context, template, fragment);
         // Only xsl:attribute doesn't separate the items of its content by default.
         const hasItems = fragment.childNodes.some((child) => this.writtenItems.has(child));
         return hasItems && this.isXsltElement(template, 'attribute')
@@ -4785,9 +4834,9 @@ export class Xslt {
      * Joins the strings of the items that the content of an instruction gives. Adjacent
      * text nodes make up a single item, and zero-length ones are dropped.
      */
-    private async evaluateContentText(context: ExprContext, template: XNode, separator: string = ''): Promise<string> {
+    private *evaluateContentText(context: ExprContext, template: XNode, separator: string = ''): Task<string> {
         const fragment = domCreateDocumentFragment(this.outputDocument);
-        await this.xsltChildNodes(context, template, fragment);
+        yield this.xsltChildNodes(context, template, fragment);
         return this.joinContent(fragment, separator);
     }
 
@@ -4842,8 +4891,15 @@ export class Xslt {
      * @param select The expression.
      * @param destination The node to write to.
      * @param copyNamespaces Whether to copy the namespaces that elements declare without using them.
+     * @param isCopy Whether the nodes must be copied even where a sequence can have the original ones.
      */
-    private writeItems(context: ExprContext, select: string, destination: XNode, copyNamespaces = true): void {
+    private writeItems(
+        context: ExprContext,
+        select: string,
+        destination: XNode,
+        copyNamespaces = true,
+        isCopy = false
+    ): void {
         if (this.isXslt10(context)) {
             const value = this.xPath.xPathEval(select, context);
             if (!(value instanceof NodeSetValue)) {
@@ -4853,6 +4909,22 @@ export class Xslt {
         }
 
         for (const item of this.xPath.xPathEvalItems(select, context)) {
+            if (isCopy) {
+                this.xsltCopyOf(destination, item, copyNamespaces);
+            } else {
+                this.writeSequenceItem(destination, item, copyNamespaces);
+            }
+        }
+    }
+
+    /**
+     * Writes an item of a sequence. A node is copied, unless the destination is the result of a
+     * function, which has the original one.
+     */
+    private writeSequenceItem(destination: XNode, item: XNode, copyNamespaces = true): void {
+        if (this.sequenceFragments.has(destination) && !(item instanceof ItemNode)) {
+            this.writeItem(destination, new ItemNode(item, ''));
+        } else {
             this.xsltCopyOf(destination, item, copyNamespaces);
         }
     }
@@ -4901,14 +4973,14 @@ export class Xslt {
      * @param template The xsl:sequence element.
      * @param output The output node.
      */
-    protected async xsltSequence(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
+    protected *xsltSequence(context: ExprContext, template: XNode, output?: XNode): Task {
         const select = xmlGetAttribute(template, 'select');
 
         if (select) {
             this.writeItems(context, select, output || this.outputDocument);
         } else {
             // No select attribute - process child content
-            await this.xsltChildNodes(context, template, output);
+            yield this.xsltChildNodes(context, template, output);
         }
     }
 
@@ -4938,7 +5010,7 @@ export class Xslt {
      * @param template The xsl:analyze-string element.
      * @param output The output node.
      */
-    protected async xsltAnalyzeString(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
+    protected *xsltAnalyzeString(context: ExprContext, template: XNode, output?: XNode): Task {
         const selectAttr = xmlGetAttribute(template, 'select');
         const regexAttr = xmlGetAttribute(template, 'regex');
 
@@ -4993,14 +5065,14 @@ export class Xslt {
             // Process non-matching substring before this match
             if (matchStart > lastIndex && nonMatchingSubstring) {
                 const nonMatchText = inputString.substring(lastIndex, matchStart);
-                await this.processAnalyzeStringContent(context, nonMatchingSubstring, output, nonMatchText, null);
+                yield this.processAnalyzeStringContent(context, nonMatchingSubstring, output, nonMatchText, null);
             }
 
             // Process matching substring
             if (matchingSubstring) {
                 // match array: [fullMatch, group1, group2, ...]
                 const groups = match.slice(0); // Copy the match array
-                await this.processAnalyzeStringContent(context, matchingSubstring, output, match[0], groups);
+                yield this.processAnalyzeStringContent(context, matchingSubstring, output, match[0], groups);
             }
 
             lastIndex = matchEnd;
@@ -5014,7 +5086,7 @@ export class Xslt {
         // Process any remaining non-matching substring after the last match
         if (lastIndex < inputString.length && nonMatchingSubstring) {
             const nonMatchText = inputString.substring(lastIndex);
-            await this.processAnalyzeStringContent(context, nonMatchingSubstring, output, nonMatchText, null);
+            yield this.processAnalyzeStringContent(context, nonMatchingSubstring, output, nonMatchText, null);
         }
     }
 
@@ -5022,13 +5094,13 @@ export class Xslt {
      * Helper method to process xsl:matching-substring or xsl:non-matching-substring content.
      * Sets up the context with the current text and regex groups.
      */
-    private async processAnalyzeStringContent(
+    private *processAnalyzeStringContent(
         context: ExprContext,
         template: XNode,
         output: XNode | undefined,
         currentText: string,
         regexGroups: string[] | null
-    ): Promise<void> {
+    ): Task {
         // Create a text node to represent the current string being processed
         const textNode = domCreateTextNode(this.outputDocument, currentText);
 
@@ -5041,7 +5113,7 @@ export class Xslt {
         }
 
         // Process the child content of matching-substring or non-matching-substring
-        await this.xsltChildNodes(childContext, template, output);
+        yield this.xsltChildNodes(childContext, template, output);
     }
 
     /**
@@ -5150,26 +5222,7 @@ export class Xslt {
     }
 
     /**
-     * Execute a user-defined xsl:function.
-     * Called when a function from userDefinedFunctions is invoked from XPath.
-     *
-     * @param context The expression context.
-     * @param functionDef The xsl:function node.
-     * @param args The evaluated arguments passed to the function.
-     * @returns The result of the function execution.
-     */
-    protected async executeUserDefinedFunction(
-        context: ExprContext,
-        functionDef: XNode,
-        args: any[]
-    ): Promise<any> {
-        return this.executeUserDefinedFunctionSync(context, functionDef, args);
-    }
-
-    /**
-     * Synchronously execute a user-defined xsl:function.
-     * This is used when functions are called from XPath expressions.
-     * Limited to functions that don't require async operations in their body.
+     * Executes a stylesheet function, declared with `xsl:function`, for the XPath expression that calls it.
      *
      * @param context The expression context.
      * @param functionDef The xsl:function node.
@@ -5219,29 +5272,55 @@ export class Xslt {
             }
         }
 
-        // Process function body - look for xsl:sequence with select
-        // This is the common pattern for XSLT 2.0 functions
-        for (const child of functionDef.childNodes) {
-            if (child.nodeType === DOM_ELEMENT_NODE) {
-                if (this.isXsltElement(child, 'sequence')) {
-                    const select = xmlGetAttribute(child, 'select');
-                    if (select) {
-                        // Evaluate the select expression and return
-                        const items = this.xPath.xPathEvalSequence(select, functionContext);
-                        return items.length === 1 && !(items[0] instanceof XNode) ? items[0] : items;
-                    }
-                } else if (this.isXsltElement(child, 'value-of')) {
-                    const select = xmlGetAttribute(child, 'select');
-                    if (select) {
-                        return this.xPath.xPathEval(select, functionContext).stringValue();
-                    }
-                }
-                // Skip param elements
-            }
+        const body = functionDef.childNodes.filter(
+            (child) => child.nodeType !== DOM_ATTRIBUTE_NODE && !params.includes(child)
+        );
+        const instructions = body.filter(
+            (child) => child.nodeType === DOM_ELEMENT_NODE || (this.isTextNode(child) && !isWhitespaceText(child))
+        );
+        const [first] = instructions;
+        const select = first?.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(first, 'sequence')
+            ? xmlGetAttribute(first, 'select')
+            : null;
+
+        let items: any[];
+        if (select && instructions.length === 1) {
+            // Most functions are like this. It uses less of the call stack, for functions that call themselves.
+            functionContext.instruction = first;
+            items = this.xPath.xPathEvalSequence(select, functionContext);
+        } else {
+            const fragment = this.createSequenceFragment();
+            runTask(this.xsltSequenceConstructor(functionContext, body, fragment));
+            items = this.takeItems(fragment);
         }
 
-        // If no result found, return empty string
-        return '';
+        items = this.atomizeResult(items, xmlGetAttribute(functionDef, 'as'), functionContext);
+        return items.length === 1 && !(items[0] instanceof XNode) ? items[0] : items;
+    }
+
+    /**
+     * Converts the nodes that a function gives to the atomic type in its `as` attribute, if it
+     * has one. Other values are not converted.
+     */
+    private atomizeResult(items: any[], type: string | null, context: ExprContext): any[] {
+        const [, atomicType] = /^\s*(xs:[\w-]+)\s*[?*+]?\s*$/.exec(type ?? '') ?? [];
+        if (!atomicType || !items.some((item) => item instanceof XNode)) {
+            return items;
+        }
+
+        const isUntyped = atomicType === 'xs:anyAtomicType' || atomicType === 'xs:untypedAtomic';
+        return items.map((item) => {
+            if (!(item instanceof XNode)) {
+                return item;
+            }
+            const text = xmlValue(item);
+            if (isUntyped) {
+                return text;
+            }
+            const castContext = context.clone();
+            castContext.setVariable('value', new StringValue(text));
+            return this.xPath.xPathEvalSequence(`$value cast as ${atomicType}`, castContext)[0];
+        });
     }
 
     /**
@@ -5253,7 +5332,7 @@ export class Xslt {
      * @param context The expression context.
      * @param template The xsl:result-document element.
      */
-    protected async xsltResultDocument(context: ExprContext, template: XNode): Promise<void> {
+    protected *xsltResultDocument(context: ExprContext, template: XNode): Task {
         const hrefExpr = xmlGetAttribute(template, 'href') || '';
         const indentAttr = xmlGetAttribute(template, 'indent');
         const indent = indentAttr ? this.isYes(indentAttr) : this.outputIndent;
@@ -5274,7 +5353,7 @@ export class Xslt {
         const resultDocument = new XDocument();
 
         // Process children into the new document
-        await this.xsltChildNodes(context, template, resultDocument);
+        yield this.xsltChildNodes(context, template, resultDocument);
 
         const methodAttr = xmlGetAttribute(template, 'method') || this.resolveOutputMethod(resultDocument);
 
@@ -5338,7 +5417,7 @@ export class Xslt {
      * @param template The xsl:perform-sort element.
      * @param output The output node.
      */
-    protected async xsltPerformSort(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
+    protected *xsltPerformSort(context: ExprContext, template: XNode, output?: XNode): Task {
         const select = xmlGetAttribute(template, 'select');
 
         // Get items to sort
@@ -5354,11 +5433,14 @@ export class Xslt {
                 }
             }
             // Evaluate sequence children
-            const fragment = domCreateDocumentFragment(this.outputDocument);
+            const fragment = this.createSequenceFragment();
             for (const child of sequenceChildren) {
-                await this.xsltProcessContext(context, child, fragment);
+                yield this.xsltProcessContext(context, child, fragment);
             }
-            items = fragment.childNodes.map((node) => this.writtenItems.get(node) ?? node);
+            items = fragment.childNodes.map((node) => {
+                const original = this.getOriginalNode(node);
+                return original === node ? this.writtenItems.get(node) ?? node : original;
+            });
         }
 
         if (items.length === 0) {
@@ -5372,7 +5454,7 @@ export class Xslt {
         // Output the sorted items
         const destinationNode = output || this.outputDocument;
         for (const node of sortContext.nodeList) {
-            this.xsltCopyOf(destinationNode, node);
+            this.writeSequenceItem(destinationNode, node);
         }
     }
 
@@ -5385,7 +5467,7 @@ export class Xslt {
      * @param template The xsl:namespace element.
      * @param output The output node.
      */
-    protected async xsltNamespace(context: ExprContext, template: XNode, output?: XNode): Promise<void> {
+    protected *xsltNamespace(context: ExprContext, template: XNode, output?: XNode): Task {
         const nameExpr = xmlGetAttribute(template, 'name');
         const selectExpr = xmlGetAttribute(template, 'select');
 
@@ -5403,7 +5485,7 @@ export class Xslt {
         } else {
             // Get value from child content
             const fragment = domCreateDocumentFragment(this.outputDocument);
-            await this.xsltChildNodes(context, template, fragment);
+            yield this.xsltChildNodes(context, template, fragment);
             namespaceUri = xmlValue(fragment);
         }
 
@@ -5434,7 +5516,7 @@ export class Xslt {
      * case. I.e. decides if this is a default value or a local
      * value. `xsl:variable` and `xsl:with-param` override; `xsl:param` doesn't.
      */
-    protected async xsltVariable(context: ExprContext, template: XNode, override: boolean) {
+    protected *xsltVariable(context: ExprContext, template: XNode, override: boolean): Task {
         const name = xmlGetAttribute(template, 'name');
 
         const isRequired = !override && this.isRequiredParameter(context, template);
@@ -5447,7 +5529,7 @@ export class Xslt {
             if (isRequired && !passed) {
                 throw new Error(`XTDE0700: The template requires the parameter "${name}", which was not given.`);
             }
-            context.setVariable(name, passed ?? await this.computeVariable(context, template));
+            context.setVariable(name, passed ?? (yield this.computeVariable(context, template)));
             return;
         }
 
@@ -5455,7 +5537,7 @@ export class Xslt {
             throw new Error(`XTDE0050: The stylesheet requires the parameter "${name}", which was not given.`);
         }
 
-        const value = await this.computeVariable(context, template);
+        const value = yield this.computeVariable(context, template);
         if (override || !context.getVariable(name)) {
             context.setVariable(name, value);
         }
@@ -5480,14 +5562,14 @@ export class Xslt {
      * @param context The expression context.
      * @param template The element.
      */
-    private async computeVariable(context: ExprContext, template: XNode): Promise<NodeValue> {
+    private *computeVariable(context: ExprContext, template: XNode): Task<NodeValue> {
         const name = xmlGetAttribute(template, 'name');
         const select = xmlGetAttribute(template, 'select');
 
         const nonAttributeChildren = template.childNodes.filter((n) => n.nodeType !== DOM_ATTRIBUTE_NODE);
         if (nonAttributeChildren.length > 0) {
             const fragment = domCreateDocumentFragment(template.ownerDocument);
-            await this.xsltChildNodes(context, template, fragment);
+            yield this.xsltChildNodes(context, template, fragment);
             // Without `as`, the value is always a document (XSLT 3.0 section 9.3)
             if (xmlGetAttribute(template, 'as')) {
                 if (this.getItems(fragment).some((item) => this.isMapOrArray(item))) {
@@ -5513,7 +5595,7 @@ export class Xslt {
      * Called after processing package use-package declarations.
      * @param context The expression context.
      */
-    private async registerAcceptedVariables(context: ExprContext) {
+    private registerAcceptedVariables(context: ExprContext) {
         if (!this.currentPackage) {
             return;
         }
@@ -5527,7 +5609,7 @@ export class Xslt {
                     const instruction = context.instruction;
                     try {
                         context.instruction = component.node;
-                        this.xsltVariable(context, component.node, false);
+                        runTask(this.xsltVariable(context, component.node, false));
                     } finally {
                         context.instruction = instruction;
                     }
@@ -5544,14 +5626,14 @@ export class Xslt {
      * @param template The XSL-T definition.
      * @param output If set, the output where the transformation should occur.
      */
-    protected async xsltChildNodes(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltChildNodes(context: ExprContext, template: XNode, output?: XNode): Task {
         // Clone input context to keep variables declared here local to the
         // siblings of the children.
         const contextClone = context.clone();
         // Skip attribute nodes - they are stored in childNodes but should not be
         // processed as template content. Attributes belong to the element itself.
         const content = template.childNodes.filter((child) => child.nodeType !== DOM_ATTRIBUTE_NODE);
-        await this.xsltSequenceConstructor(contextClone, content, output);
+        yield this.xsltSequenceConstructor(contextClone, content, output);
     }
 
     /**
@@ -5561,17 +5643,17 @@ export class Xslt {
      * @param content The instructions.
      * @param output The output.
      */
-    private async xsltSequenceConstructor(context: ExprContext, content: XNode[], output?: XNode): Promise<void> {
+    private *xsltSequenceConstructor(context: ExprContext, content: XNode[], output?: XNode): Task {
         const hasConditional = content.some((node) => {
             const isElement = node.nodeType === DOM_ELEMENT_NODE;
             return isElement && (this.isXsltElement(node, 'on-empty') || this.isXsltElement(node, 'on-non-empty'));
         });
         if (hasConditional) {
-            await this.xsltConditionalContent(context, content, output);
+            yield this.xsltConditionalContent(context, content, output);
             return;
         }
         for (const node of content) {
-            await this.xsltProcessContext(context, node, output);
+            yield this.xsltProcessContext(context, node, output);
         }
     }
 
@@ -5583,9 +5665,9 @@ export class Xslt {
      * @param content The instructions.
      * @param output The output.
      */
-    private async xsltConditionalContent(context: ExprContext, content: XNode[], output?: XNode): Promise<void> {
+    private *xsltConditionalContent(context: ExprContext, content: XNode[], output?: XNode): Task {
         const destination = output || this.outputDocument;
-        const isNotEmptyText = (node: XNode) => !this.isTextNode(node) || !this.isEmptyNode(node);
+        const isNotEmptyText = (node: XNode) => !this.isTextNode(this.getOriginalNode(node)) || !this.isEmptyNode(node);
 
         const parts: { instruction?: XNode; fragment: XNode }[] = [];
         let onEmpty: XNode | undefined;
@@ -5605,20 +5687,20 @@ export class Xslt {
                 parts.push({ instruction: child, fragment });
                 continue;
             }
-            await this.xsltProcessContext(context, child, fragment);
+            yield this.xsltProcessContext(context, child, fragment);
             isEmpty = isEmpty && !fragment.childNodes.some(isNotEmptyText);
             parts.push({ fragment });
         }
 
         if (isEmpty) {
             if (onEmpty) {
-                await this.writeSelectOrContent(context, onEmpty, output, 'XTSE3185');
+                yield this.writeSelectOrContent(context, onEmpty, output, 'XTSE3185');
             }
             return;
         }
         for (const { instruction, fragment } of parts) {
             if (instruction) {
-                await this.writeSelectOrContent(context, instruction, output, 'XTSE3185');
+                yield this.writeSelectOrContent(context, instruction, output, 'XTSE3185');
             } else {
                 this.moveNodes(fragment, destination, isNotEmptyText);
             }
@@ -5629,7 +5711,7 @@ export class Xslt {
      * Processes child nodes while skipping xsl:on-empty and xsl:on-non-empty.
      * Used by instructions that handle these conditionals explicitly.
      */
-    protected async xsltChildNodesExcludingConditional(context: ExprContext, template: XNode, output?: XNode) {
+    protected *xsltChildNodesExcludingConditional(context: ExprContext, template: XNode, output?: XNode): Task {
         const contextClone = context.clone();
         for (let i = 0; i < template.childNodes.length; ++i) {
             const child = template.childNodes[i];
@@ -5643,7 +5725,7 @@ export class Xslt {
             ) {
                 continue;
             }
-            await this.xsltProcessContext(contextClone, child, output);
+            yield this.xsltProcessContext(contextClone, child, output);
         }
     }
 
@@ -5736,7 +5818,7 @@ export class Xslt {
      * @param template The XSLT stylesheet or transformation.
      * @param output The output.
      */
-    protected async xsltPassThrough(context: ExprContext, template: XNode, output: XNode) {
+    protected *xsltPassThrough(context: ExprContext, template: XNode, output: XNode): Task {
         switch (template.nodeType) {
             case DOM_TEXT_NODE:
             case DOM_CDATA_SECTION_NODE:
@@ -5802,7 +5884,7 @@ export class Xslt {
                             this.isXsltElement(a, 'use-attribute-sets'))
                 );
                 if (useAttributeSetsAttr) {
-                    await this.applyAttributeSets(elementContext, newNode, useAttributeSetsAttr.nodeValue);
+                    yield this.applyAttributeSets(elementContext, newNode, useAttributeSetsAttr.nodeValue);
                 }
 
                 // Attributes in the XSLT namespace are instructions to the processor,
@@ -5842,13 +5924,13 @@ export class Xslt {
 
                 // The content comes last: an xsl:attribute in it replaces an attribute with
                 // the same name that is already on the element (XSLT 1.0 section 7.1.3).
-                await this.xsltChildNodes(elementContext, template, newNode);
+                yield this.xsltChildNodes(elementContext, template, newNode);
 
                 break;
             default:
                 // This applies also to the DOCUMENT_NODE of the XSL stylesheet,
                 // so we don't have to treat it specially.
-                await this.xsltChildNodes(context, template, output);
+                yield this.xsltChildNodes(context, template, output);
         }
     }
 
@@ -6025,13 +6107,13 @@ export class Xslt {
      * @param template The instruction, such as `xsl:call-template`.
      * @returns The context to execute the templates.
      */
-    protected async xsltWithParam(context: ExprContext, template: XNode): Promise<ExprContext> {
+    protected *xsltWithParam(context: ExprContext, template: XNode): Task<ExprContext> {
         const passedParameters = new Map<string, NodeValue>();
         const tunnelParameters = new Map(context.tunnelParameters ?? []);
         for (const childNode of template.childNodes) {
             if (childNode.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(childNode, 'with-param')) {
                 const isTunnel = this.isYes(xmlGetAttribute(childNode, 'tunnel') ?? 'no');
-                const value = await this.computeVariable(context, childNode);
+                const value = yield this.computeVariable(context, childNode);
                 (isTunnel ? tunnelParameters : passedParameters).set(xmlGetAttribute(childNode, 'name'), value);
             }
         }
@@ -6199,11 +6281,11 @@ export class Xslt {
      * @param element The element to apply attributes to.
      * @param setNames Space-separated attribute set names.
      */
-    protected async applyAttributeSets(
+    protected *applyAttributeSets(
         context: ExprContext,
         element: XNode,
         setNames: string
-    ) {
+    ): Task {
         if (!setNames || !setNames.trim()) {
             return;
         }
@@ -6213,7 +6295,7 @@ export class Xslt {
         const processedSets = new Set<string>();
 
         for (const name of names) {
-            await this.applyAttributeSet(context, element, name, processedSets);
+            yield this.applyAttributeSet(context, element, name, processedSets);
         }
     }
 
@@ -6225,12 +6307,12 @@ export class Xslt {
      * @param setName The name of the attribute set to apply.
      * @param processedSets Set of already-processed attribute set names (for cycle detection).
      */
-    private async applyAttributeSet(
+    private *applyAttributeSet(
         context: ExprContext,
         element: XNode,
         setName: string,
         processedSets: Set<string>
-    ) {
+    ): Task {
         // Prevent infinite recursion
         if (processedSets.has(setName)) {
             return;
@@ -6255,7 +6337,7 @@ export class Xslt {
                 // XSLT allows a whitespace-separated list of attribute-set names
                 for (const nestedName of nestedSets.trim().split(/\s+/)) {
                     if (nestedName) {
-                        await this.applyAttributeSet(context, element, nestedName, processedSets);
+                        yield this.applyAttributeSet(context, element, nestedName, processedSets);
                     }
                 }
             }
@@ -6264,7 +6346,7 @@ export class Xslt {
             const nameExpr = xmlGetAttribute(attrNode, 'name');
             const name = this.xsltAttributeValue(nameExpr, context);
 
-            const value = await this.evaluateNodeText(context, attrNode, 'XTSE0840', xmlValueLegacyBehavior);
+            const value = yield this.evaluateNodeText(context, attrNode, 'XTSE0840', xmlValueLegacyBehavior);
 
             domSetAttribute(element, name, value);
         }
@@ -6321,9 +6403,9 @@ export class Xslt {
      * @param fallbacks The `xsl:fallback` elements.
      * @param output The output node.
      */
-    private async executeFallbacks(context: ExprContext, fallbacks: XNode[], output?: XNode): Promise<void> {
+    private *executeFallbacks(context: ExprContext, fallbacks: XNode[], output?: XNode): Task {
         for (const fallback of fallbacks) {
-            await this.xsltChildNodes(context, fallback, output);
+            yield this.xsltChildNodes(context, fallback, output);
         }
     }
 
@@ -6334,19 +6416,19 @@ export class Xslt {
      * @param element The extension element.
      * @param output The output node.
      */
-    protected async xsltExtensionElement(
+    protected *xsltExtensionElement(
         context: ExprContext,
         element: XNode,
         output?: XNode
-    ) {
+    ): Task {
         const fallbacks = this.getFallbackElements(element);
 
         if (fallbacks.length > 0) {
-            await this.executeFallbacks(context, fallbacks, output);
+            yield this.executeFallbacks(context, fallbacks, output);
         } else {
             // No fallback: treat as literal result element
             // (Copy the element and its content to output)
-            await this.xsltPassThrough(context, element, output);
+            yield this.xsltPassThrough(context, element, output);
         }
     }
 

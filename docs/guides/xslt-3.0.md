@@ -473,7 +473,7 @@ To keep a map in a variable, declare its type. Without `as`, the value is a docu
 <xsl:value-of select="$names?u1"/>
 ```
 
-Two entries with the same key are an error (`XTDE3365`). `xsl:function` doesn't support `xsl:map` yet: use a map constructor, as in `<xsl:sequence select="map{'a': 1}"/>`.
+Two entries with the same key are an error (`XTDE3365`).
 
 ---
 
