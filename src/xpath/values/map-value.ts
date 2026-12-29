@@ -1,4 +1,5 @@
 import { XNode } from "../../dom";
+import { toJsonValue } from "../item-json";
 import { NodeValue } from "./node-value";
 
 export class MapValue implements NodeValue {
@@ -13,13 +14,7 @@ export class MapValue implements NodeValue {
     stringValue(): string {
         // For maps, string-value is not well-defined in XPath 3.1
         // but for XSLT output we can use JSON representation
-        const clean: Record<string, any> = {};
-        for (const key in this.value) {
-            if (key !== '__isMap') {
-                clean[key] = this.value[key];
-            }
-        }
-        return JSON.stringify(clean);
+        return JSON.stringify(toJsonValue(this.value));
     }
 
     booleanValue(): boolean {

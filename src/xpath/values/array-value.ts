@@ -1,4 +1,5 @@
 import { XNode } from "../../dom";
+import { toJsonValue } from "../item-json";
 import { NodeValue } from "./node-value";
 
 export class ArrayValue implements NodeValue {
@@ -13,7 +14,7 @@ export class ArrayValue implements NodeValue {
     stringValue(): string {
         // For arrays, string-value is not well-defined in XPath 3.1
         // but for XSLT output we can use JSON representation
-        return JSON.stringify(this.value.members || []);
+        return JSON.stringify(toJsonValue(this.value));
     }
 
     booleanValue(): boolean {

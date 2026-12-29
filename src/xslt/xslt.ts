@@ -44,6 +44,7 @@ import {
 
 import { StringValue, NodeSetValue, NodeValue, NumberValue, BooleanValue } from '../xpath/values';
 import { getDefaultElementNamespace, matchesNamePattern } from '../xpath/namespaces';
+import { getMapKeys, toJsonValue } from '../xpath/item-json';
 import { ItemNode, atomicToString, unwrapItem } from '../xpath/item-node';
 import { XsltDecimalFormatSettings, XsltOptions } from './types';
 import {
@@ -383,7 +384,7 @@ export class Xslt {
 
         // Handle JSON output format
         if (this.outputMethod === 'json') {
-            return xmlToJson(outputDocument);
+            return this.serializeJson(outputDocument);
         }
 
         // Handle adaptive output format
@@ -414,6 +415,17 @@ export class Xslt {
         });
 
         return transformedOutputXml;
+    }
+
+    /**
+     * Writes a result as JSON. The result may be a map or an array instead of a document.
+     * @param result The result.
+     */
+    private serializeJson(result: XDocument): string {
+        const items = this.getItems(result);
+        return items.some((item) => this.isMapOrArray(item))
+            ? JSON.stringify(toJsonValue(items, true))
+            : xmlToJson(result);
     }
 
     /**
@@ -707,6 +719,12 @@ export class Xslt {
                     // xsl:when is handled inside xsltChoose. If we reach here,
                     // it means the element was used outside of xsl:choose.
                     throw new Error(`<xsl:when> must be a child of <xsl:choose>.`);
+                case 'map':
+                    await this.xsltMap(context, template, output);
+                    break;
+                case 'map-entry':
+                    await this.xsltMapEntry(context, template, output);
+                    break;
                 case 'where-populated':
                     await this.xsltWherePopulated(context, template, output);
                     break;
@@ -2204,6 +2222,89 @@ export class Xslt {
         const fragment = this.createOutputFragment(destination);
         await this.xsltChildNodes(context, template, fragment);
         this.moveNodes(fragment, destination, (node) => !this.isEmptyNode(node));
+    }
+
+    /**
+     * Implements `xsl:map` (XSLT 3.0 section 21.1): joins the maps that its content gives,
+     * usually with `xsl:map-entry`, into one.
+     * @param context The Expression Context.
+     * @param template The `xsl:map` element.
+     * @param output The output.
+     */
+    protected async xsltMap(context: ExprContext, template: XNode, output?: XNode) {
+        const fragment = domCreateDocumentFragment(this.outputDocument);
+        await this.xsltChildNodes(context, template, fragment);
+
+        const result = Object.assign(Object.create(null), { __isMap: true });
+        for (const item of this.getItems(fragment)) {
+            if (!item?.__isMap) {
+                throw new XPathDynamicError(
+                    'XTTE3375',
+                    `<${template.nodeName}> can only contain maps, such as the ones of xsl:map-entry.`
+                );
+            }
+            for (const key of getMapKeys(item)) {
+                if (key in result) {
+                    throw new XPathDynamicError('XTDE3365', `<${template.nodeName}> has more than one entry with the key "${key}".`);
+                }
+                result[key] = item[key];
+            }
+        }
+        this.writeItem(output || this.outputDocument, this.xPath.createItemNode(result));
+    }
+
+    /**
+     * Implements `xsl:map-entry` (XSLT 3.0 section 21.2): gives a map with one entry.
+     * @param context The Expression Context.
+     * @param template The `xsl:map-entry` element.
+     * @param output The output.
+     */
+    protected async xsltMapEntry(context: ExprContext, template: XNode, output?: XNode) {
+        const keyExpression = xmlGetAttribute(template, 'key');
+        if (!keyExpression) {
+            throw new XPathDynamicError('XTSE0010', `<${template.nodeName}> requires a key attribute.`);
+        }
+        const keys = this.xPath.xPathEvalSequence(keyExpression, context);
+        if (keys.length !== 1 || this.isMapOrArray(keys[0])) {
+            throw new XPathDynamicError('XPTY0004', `<${template.nodeName}>: the key must be a single atomic value.`);
+        }
+
+        const select = xmlGetAttribute(template, 'select');
+        let items: any[];
+        if (select) {
+            this.rejectSelectWithContent(template, 'XTSE3280');
+            items = this.xPath.xPathEvalSequence(select, context);
+        } else {
+            const fragment = domCreateDocumentFragment(this.outputDocument);
+            await this.xsltChildNodes(context, template, fragment);
+            items = this.takeItems(fragment);
+        }
+
+        const entry = Object.assign(Object.create(null), { __isMap: true });
+        // The XPath library expects nodes in an array, even if there is only one
+        entry[this.itemToString(keys[0])] = items.length === 1 && !(items[0] instanceof XNode) ? items[0] : items;
+        this.writeItem(output || this.outputDocument, this.xPath.createItemNode(entry));
+    }
+
+    /** The items written to a document or a fragment: nodes, and others such as numbers and maps. */
+    private getItems(fragment: XNode): any[] {
+        return fragment.childNodes.map((node) => {
+            const item = this.writtenItems.get(node);
+            return item ? item.item : node;
+        });
+    }
+
+    /** Gives the items written to a fragment that is no longer needed. The nodes have no parent. */
+    private takeItems(fragment: XNode): any[] {
+        const items = this.getItems(fragment);
+        for (const node of fragment.childNodes) {
+            node.parentNode = null;
+        }
+        return items;
+    }
+
+    private isMapOrArray(item: any): boolean {
+        return !!(item?.__isMap || item?.__isArray);
     }
 
     /**
@@ -4783,6 +4884,9 @@ export class Xslt {
                 .map((member: any) => this.itemToString(member))
                 .join(' ');
         }
+        if (item?.__isMap || item?.__isFunctionItem) {
+            throw new XPathDynamicError('FOTY0013', `A ${item.__isMap ? 'map' : 'function'} has no string value.`);
+        }
         return atomicToString(item);
     }
 
@@ -5175,7 +5279,7 @@ export class Xslt {
         const methodAttr = xmlGetAttribute(template, 'method') || this.resolveOutputMethod(resultDocument);
 
         // Serialize the result document
-        const serialized = xmlTransformedText(resultDocument, {
+        const serialized = methodAttr === 'json' ? this.serializeJson(resultDocument) : xmlTransformedText(resultDocument, {
             cData: this.options.cData,
             escape: this.options.escape,
             selfClosingTags: this.options.selfClosingTags,
@@ -5384,6 +5488,12 @@ export class Xslt {
         if (nonAttributeChildren.length > 0) {
             const fragment = domCreateDocumentFragment(template.ownerDocument);
             await this.xsltChildNodes(context, template, fragment);
+            // Without `as`, the value is always a document (XSLT 3.0 section 9.3)
+            if (xmlGetAttribute(template, 'as')) {
+                if (this.getItems(fragment).some((item) => this.isMapOrArray(item))) {
+                    return this.xPath.toNodeValue(this.takeItems(fragment));
+                }
+            }
             return new NodeSetValue([fragment]);
         }
         if (select) {

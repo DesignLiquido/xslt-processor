@@ -2,6 +2,7 @@
 // XPath adapter that uses the new lexer/parser implementation
 // while maintaining backward compatibility with the existing XSLT API.
 
+import { ItemNode } from './item-node';
 import { XNode } from '../dom';
 import { XPathLexer } from './lib/src/lexer';
 import { createXPathParser } from './lib/src/parser';
@@ -154,6 +155,14 @@ export class XPath {
             return value.nodeSetValue();
         }
         return [this.nodeConverter.createItemNode((value as any).value)];
+    }
+
+    /**
+     * Creates the entry of a node list for an item that is not a node, such as a map.
+     * @param item The item.
+     */
+    createItemNode(item: any): ItemNode {
+        return this.nodeConverter.createItemNode(item);
     }
 
     /**
