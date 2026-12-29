@@ -15,6 +15,11 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### XPath 1.0 and source documents
 
 - [ ] Only the internal DTD subset is read. External subsets, external entities and parameter entities are not used.
+- [ ] `@*` includes namespace declarations, such as `xmlns:p="..."`. The attribute axis of the XPath library must leave them out.
+
+### Output
+
+- [ ] `outputMethod: 'json'` leaves attributes out, although the README says that they are prefixed with `@`.
 
 ## XSLT 2.0
 
@@ -25,7 +30,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### Incomplete instructions
 
-- [ ] `xsl:copy-of`: `copy-namespaces`.
+- [ ] `xsl:copy` and `xsl:copy-of` only copy the namespaces declared on the copied elements, not those declared on their ancestors, unless the name of an element or an attribute uses them.
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).
 - [ ] `xsl:variable`: `as` neither converts nor checks the value.
@@ -60,8 +65,8 @@ These are incomplete:
 - [ ] `xsl:accumulator`: declarations are accepted, but the rules never run, and `accumulator-before()` and `accumulator-after()` don't exist.
 - [ ] `xsl:try`: the `select` attribute, text written directly inside it, and the `$err:*` variables in `xsl:catch`.
 - [ ] `xsl:evaluate`: `xsl:with-param`.
-- [ ] `xsl:on-empty` and `xsl:on-non-empty` only work inside `xsl:for-each`, `xsl:for-each-group` and `xsl:apply-templates`, not inside elements.
-- [ ] `xsl:mode`: `on-no-match` is ignored.
+- [ ] `xsl:on-empty` and `xsl:on-non-empty` directly inside `xsl:for-each` and `xsl:for-each-group` don't follow the standard: they depend on the selection, not on what each item writes, and `xsl:on-non-empty` replaces the rest of the content. The standard doesn't allow them inside `xsl:apply-templates`.
+- [ ] `xsl:mode`: `on-multiple-match` and `warning-on-no-match` are ignored, and `xsl:package` doesn't accept a declaration without `name`.
 - [ ] `default-mode` is ignored: `#default` is always the unnamed mode.
 - [ ] `xsl:copy`: `select`.
 - [ ] `xsl:for-each-group`: `composite`.

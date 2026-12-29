@@ -395,7 +395,21 @@ Execute XPath expressions dynamically.
 
 ### xsl:on-empty / xsl:on-non-empty ✅
 
-Conditional processing based on whether a sequence-generating instruction produces output.
+Content that depends on whether the instructions around it write anything. Empty strings don't count; elements, attributes and comments do.
+
+```xml
+<ul>
+  <xsl:on-non-empty><li>Items:</li></xsl:on-non-empty>
+  <xsl:for-each select="items/item">
+    <li><xsl:value-of select="."/></li>
+  </xsl:for-each>
+  <xsl:on-empty><li>No items found</li></xsl:on-empty>
+</ul>
+```
+
+`xsl:on-empty` must be the last instruction. Both accept a `select` attribute instead of content.
+
+Directly inside `xsl:for-each`, `xsl:for-each-group` and `xsl:apply-templates`, they depend on whether any item is selected. This is an extension: other processors behave differently. To write portable stylesheets, put them after the instruction, as above.
 
 ```xml
 <xsl:for-each select="items/item">
@@ -407,10 +421,27 @@ Conditional processing based on whether a sequence-generating instruction produc
 </xsl:for-each>
 ```
 
-**Supported Parent Elements**:
-- `xsl:for-each`
-- `xsl:for-each-group`
-- `xsl:apply-templates`
+---
+
+### xsl:mode ✅
+
+`on-no-match` chooses what happens to the nodes that no template matches. For instance, this stylesheet copies a document without its comments and `draft` elements:
+
+```xml
+<xsl:mode on-no-match="shallow-copy"/>
+<xsl:template match="comment() | draft"/>
+```
+
+| `on-no-match` | Nodes without a template |
+|---------------|--------------------------|
+| `text-only-copy` (default) | Text is copied, and the children of elements are processed |
+| `shallow-copy` | The node is copied, and its attributes and children are processed |
+| `deep-copy` | The node is copied with all its content |
+| `shallow-skip` | The node is left out, but its attributes and children are processed |
+| `deep-skip` | The node is left out with all its content |
+| `fail` | Error `XTDE0555` |
+
+With a `name` attribute, the declaration applies to the templates of that mode. `on-multiple-match` and `warning-on-no-match` are ignored.
 
 ---
 
@@ -557,7 +588,7 @@ A new modularity system for organizing and sharing XSLT components.
 | `xsl:override` | ✅ Complete | Override templates, functions, and variables |
 | `xsl:original` | ✅ Complete | Call original component from override |
 | External package loading | ✅ Complete | Via `setPackageLoader()` callback |
-| `xsl:mode` declaration | ✅ Complete | Visibility, streamable, on-no-match, on-multiple-match |
+| `xsl:mode` declaration | ✅ Complete | Visibility, on-no-match. `on-multiple-match` is ignored |
 | `declared-modes` attribute | ✅ Complete | Control default mode visibility |
 | `input-type-annotations` | ✅ Complete | preserve, strip, unspecified |
 | Version constraints | ✅ Complete | Exact, wildcard (`1.*`), ranges (`>=1.0,<2.0`) |

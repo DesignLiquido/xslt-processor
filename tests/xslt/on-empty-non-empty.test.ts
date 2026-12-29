@@ -132,4 +132,63 @@ describe('xsl:on-empty / xsl:on-non-empty (XSLT 3.0)', () => {
 
         assert(result.includes('<has-items>yes</has-items>'), `Expected non-empty marker, got: ${result}`);
     });
+
+    describe('among other instructions', () => {
+        const run = (content: string) =>
+            new Xslt().xsltProcess(
+                xmlParser.xmlParse('<r><i>1</i><i>2</i></r>'),
+                xmlParser.xmlParse(
+                    '<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+                        `<xsl:template match="/r">${content}</xsl:template></xsl:stylesheet>`
+                )
+            );
+
+        const list = (select: string) => `<ul>
+            <xsl:on-non-empty><li>First</li></xsl:on-non-empty>
+            <xsl:for-each select="${select}"><li><xsl:value-of select="."/></li></xsl:for-each>
+            <xsl:on-non-empty select="'Last'"/>
+            <xsl:on-empty>None</xsl:on-empty>
+        </ul>`;
+
+        it('writes xsl:on-non-empty in its place if the others write something', async () => {
+            assert.equal(await run(list('i')), '<ul><li>First</li><li>1</li><li>2</li>Last</ul>');
+        });
+
+        it('writes xsl:on-empty if the others write nothing', async () => {
+            assert.equal(await run(list('missing')), '<ul>None</ul>');
+        });
+
+        it.each([
+            ['an empty string', '<xsl:value-of select="\'\'"/>', '<o>none</o>'],
+            ['an empty atomic value', '<xsl:sequence select="\'\'"/>', '<o>none</o>'],
+            ['a variable', '<xsl:variable name="v" select="1"/>', '<o>none</o>'],
+            ['an empty element', '<e/>', '<o><e/></o>'],
+            ['an attribute', '<xsl:attribute name="a">1</xsl:attribute>', '<o a="1"/>'],
+            ['a comment', '<xsl:comment>c</xsl:comment>', '<o><!--c--></o>']
+        ])('checks whether %s is content', async (_name, content, expected) => {
+            assert.equal(await run(`<o>${content}<xsl:on-empty select="'none'"/></o>`), expected);
+        });
+
+        it('keeps the separators of atomic values', async () => {
+            const content = '<xsl:sequence select="1, 2"/><xsl:sequence select="3"/><xsl:on-empty>none</xsl:on-empty>';
+            assert.equal(await run(`<o>${content}</o>`), '<o>1 2 3</o>');
+        });
+
+        it('has the variables declared before it', async () => {
+            const content = '<xsl:variable name="v" select="5"/><xsl:on-empty select="$v"/>';
+            assert.equal(await run(`<o>${content}</o>`), '<o>5</o>');
+        });
+
+        it('works in other instructions', async () => {
+            const onEmpty = '<xsl:value-of select="missing"/><xsl:on-empty>none</xsl:on-empty>';
+            assert.equal(await run(`<o><xsl:if test="true()">${onEmpty}</xsl:if></o>`), '<o>none</o>');
+            assert.equal(await run(`<xsl:copy>${onEmpty}</xsl:copy>`), '<r>none</r>');
+            assert.equal(await run(`<o><xsl:iterate select="i">${onEmpty}</xsl:iterate></o>`), '<o>nonenone</o>');
+        });
+
+        it('rejects content after xsl:on-empty, and select with content', async () => {
+            await assert.rejects(run('<o><xsl:on-empty>a</xsl:on-empty><b/></o>'), /XTSE0010/);
+            await assert.rejects(run('<o><xsl:on-empty select="1">a</xsl:on-empty></o>'), /XTSE3185/);
+        });
+    });
 });

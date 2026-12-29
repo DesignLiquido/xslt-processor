@@ -1665,6 +1665,26 @@ describe('XSLT 3.0 Packages', () => {
             assert.equal(pkg.modes.get('lenient-mode').onNoMatch, 'shallow-copy');
         });
 
+        it('should use on-no-match of the main package before the one of used packages', async () => {
+            const xmlParser = new XmlParser();
+            const parse = (name: string, content: string) =>
+                xmlParser.xmlParse(
+                    `<xsl:package version="3.0" name="${name}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">` +
+                        `${content}</xsl:package>`
+                );
+            const run = async (mainModes: string) => {
+                const xslt = new Xslt();
+                xslt.setPackageLoader(async () => parse('lib', '<xsl:mode name="m" on-no-match="deep-skip"/>'));
+                const main =
+                    `<xsl:use-package name="lib"/>${mainModes}<xsl:template match="/">` +
+                    '<o><xsl:apply-templates select="r/a"/><xsl:apply-templates select="r/a" mode="m"/></o></xsl:template>';
+                return xslt.xsltProcess(xmlParser.xmlParse('<r><a>1</a></r>'), parse('main', main));
+            };
+
+            assert.equal(await run('<xsl:mode name="m" on-no-match="shallow-copy"/>'), '<o>1<a>1</a></o>');
+            assert.equal(await run(''), '<o>1</o>');
+        });
+
         it('should declare mode with on-multiple-match attribute', async () => {
             const packageString = `<?xml version="1.0"?>
                 <xsl:package 

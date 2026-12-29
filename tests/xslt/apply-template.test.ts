@@ -363,4 +363,58 @@ describe('built-in template rules', () => {
         assert.equal(await run(content), 'DB');
         assert.equal(await run(content, '<xsl:template match="b" mode="m">x</xsl:template>'), 'Dx');
     });
+
+    describe('with on-no-match', () => {
+        const source = '<r xmlns:q="urn:q" a="1"><b c="2">t<e/></b><!--x--></r>';
+        const transform = (declarations: string) => {
+            const xmlParser = new XmlParser();
+            return new Xslt().xsltProcess(
+                xmlParser.xmlParse(source),
+                xmlParser.xmlParse(
+                    '<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+                        `${declarations}</xsl:stylesheet>`
+                )
+            );
+        };
+        const attribute = '<xsl:template match="@c"><xsl:attribute name="d">3</xsl:attribute></xsl:template>';
+        const element = '<xsl:template match="e"><f/></xsl:template>';
+
+        it.each([
+            ['shallow-copy', '<r xmlns:q="urn:q" a="1"><b d="3">t<f/></b><!--x--></r>'],
+            ['deep-copy', source],
+            ['shallow-skip', '<o d="3"><f/></o>'],
+            ['deep-skip', '<o/>'],
+            ['text-only-copy', '<o>t<f/></o>']
+        ])('uses %s', async (onNoMatch, expected) => {
+            const root = onNoMatch.endsWith('-copy') && onNoMatch !== 'text-only-copy'
+                ? ''
+                : '<xsl:template match="/"><o><xsl:apply-templates/></o></xsl:template>';
+            const declarations = `<xsl:mode on-no-match="${onNoMatch}"/>${root}${attribute}${element}`;
+            assert.equal(await transform(declarations), expected);
+        });
+
+        it('works in stylesheets without templates', async () => {
+            assert.equal(await transform('<xsl:mode on-no-match="shallow-copy"/>'), source);
+        });
+
+        it('fails if there is no template', async () => {
+            await assert.rejects(transform(`<xsl:mode on-no-match="fail"/>${element}`), /XTDE0555/);
+        });
+
+        it('only applies to the declared mode', async () => {
+            const template = (mode: string) =>
+                `<xsl:template match="/"><o><xsl:apply-templates select="r/b" ${mode}/></o></xsl:template>`;
+            const mode = '<xsl:mode name="m" on-no-match="shallow-copy"/>';
+            assert.equal(await transform(mode + template('mode="m"')), '<o><b c="2">t<e/></b></o>');
+            assert.equal(await transform(mode + template('')), '<o>t</o>');
+        });
+
+        it('rejects invalid and conflicting values', async () => {
+            await assert.rejects(transform('<xsl:mode on-no-match="copy"/>'), /XTSE0020/);
+            await assert.rejects(
+                transform('<xsl:mode on-no-match="deep-copy"/><xsl:mode on-no-match="fail"/>'),
+                /XTSE0545/
+            );
+        });
+    });
 });
