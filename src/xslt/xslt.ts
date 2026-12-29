@@ -202,6 +202,9 @@ export class Xslt {
     /** The `xsl:analyze-string` elements whose `regex` already had a warning about its braces. */
     private regexesWithWarning: WeakSet<XNode> = new WeakSet();
 
+    /** The `xsl:break` and `xsl:next-iteration` elements whose position was already checked. */
+    private lastInstructions: WeakSet<XNode> = new WeakSet();
+
     /** The items that gave the text nodes written by `writeItem`. */
     private writtenItems: WeakMap<XNode, ItemNode> = new WeakMap();
 
@@ -501,6 +504,9 @@ export class Xslt {
                     // attribute-set declarations are processed during stylesheet initialization
                     // in collectAttributeSets(). This case is skipped.
                     break;
+                case 'break':
+                    await this.xsltBreak(context, template, output);
+                    break;
                 case 'call-template':
                     await this.xsltCallTemplate(context, template, output);
                     break;
@@ -593,6 +599,9 @@ export class Xslt {
                 case 'on-non-empty':
                     // xsl:on-non-empty is handled inside sequence-generating instructions.
                     throw new Error(`<xsl:on-non-empty> must be a child of a sequence-generating instruction like <xsl:for-each>, <xsl:for-each-group>, or <xsl:apply-templates>.`);
+                case 'next-iteration':
+                    await this.xsltNextIteration(context, template);
+                    break;
                 case 'next-match':
                     await this.xsltNextMatch(context, template, output);
                     break;
@@ -683,6 +692,9 @@ export class Xslt {
                     // xsl:when is handled inside xsltChoose. If we reach here,
                     // it means the element was used outside of xsl:choose.
                     throw new Error(`<xsl:when> must be a child of <xsl:choose>.`);
+                case 'where-populated':
+                    await this.xsltWherePopulated(context, template, output);
+                    break;
                 case 'with-param':
                     // xsl:with-param is handled inside xsltWithParam called from
                     // xsltCallTemplate and xsltApplyTemplates. If we reach here,
@@ -2041,11 +2053,11 @@ export class Xslt {
     }
 
     /**
-     * Implements `xsl:iterate` (XSLT 3.0).
+     * Implements `xsl:iterate` (XSLT 3.0 section 8).
      *
-     * Iterates over a sequence, maintaining accumulators that are updated across iterations.
-     * Each iteration can output content and update accumulator values.
-     * After all iterations complete, optional xsl:on-completion is executed.
+     * Processes the items of a sequence in order. `xsl:next-iteration` gives the values of the
+     * parameters for the next item, and `xsl:break` ends the loop. Without `xsl:break`,
+     * `xsl:on-completion` is executed after the last item, with the final parameters.
      *
      * @param context The Expression Context.
      * @param template The template.
@@ -2053,138 +2065,189 @@ export class Xslt {
      */
     protected async xsltIterate(context: ExprContext, template: XNode, output?: XNode) {
         const select = xmlGetAttribute(template, 'select');
-
         if (!select) {
             throw new Error('<xsl:iterate> requires a select attribute.');
         }
-
-        // Evaluate the sequence to iterate over
         const items = this.xPath.xPathEvalItems(select, context);
-        if (items.length === 0) {
-            // Process on-completion even with empty sequence
-            const onCompletionElements = Array.from(template.childNodes || []).filter(
-                (node) => node.nodeType === DOM_ELEMENT_NODE &&
-                         this.isXsltElement(node as XNode, 'on-completion')
-            ) as XNode[];
 
-            if (onCompletionElements.length > 0) {
-                const onCompletion = onCompletionElements[0];
-                const completionContext = context.clone([], 0);
-                await this.xsltChildNodes(completionContext, onCompletion, output);
+        const body: XNode[] = [];
+        const paramElements: XNode[] = [];
+        let onCompletion: XNode | undefined;
+        for (const child of template.childNodes) {
+            if (child.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(child, 'param')) {
+                paramElements.push(child);
+            } else if (child.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(child, 'on-completion')) {
+                onCompletion = onCompletion ?? child;
+            } else if (child.nodeType !== DOM_ATTRIBUTE_NODE) {
+                body.push(child);
             }
+        }
+
+        // The initial value of a parameter may use the ones before it
+        let parameters = new Map<string, NodeValue>();
+        const initialContext = context.clone();
+        for (const paramElement of paramElements) {
+            const name = xmlGetAttribute(paramElement, 'name');
+            if (!name) {
+                throw new Error('<xsl:param> in <xsl:iterate> requires a name attribute.');
+            }
+            parameters.set(name, await this.computeVariable(initialContext, paramElement));
+            initialContext.setVariable(name, parameters.get(name));
+        }
+
+        for (let i = 0; i < items.length; i++) {
+            const iterationContext = context.clone(items, i);
+            parameters.forEach((value, name) => iterationContext.setVariable(name, value));
+            const iteration = { isBroken: false, parameters: new Map(parameters) };
+            iterationContext.iteration = iteration;
+
+            for (const node of body) {
+                await this.xsltProcessContext(iterationContext, node, output);
+            }
+
+            if (iteration.isBroken) {
+                return;
+            }
+            parameters = iteration.parameters;
+        }
+
+        if (onCompletion) {
+            // It has the context item of the xsl:iterate instruction
+            const completionContext = context.clone();
+            parameters.forEach((value, name) => completionContext.setVariable(name, value));
+            await this.xsltChildNodes(completionContext, onCompletion, output);
+        }
+    }
+
+    /**
+     * Implements `xsl:next-iteration`: sets the parameters of the next iteration of the
+     * `xsl:iterate` around it. The others keep their values.
+     * @param context The Expression Context.
+     * @param template The `xsl:next-iteration` element.
+     */
+    protected async xsltNextIteration(context: ExprContext, template: XNode) {
+        this.checkIsLastInIterate(template);
+
+        // The new values are computed with the current ones
+        const { parameters } = context.iteration;
+        for (const child of template.childNodes) {
+            if (child.nodeType !== DOM_ELEMENT_NODE || !this.isXsltElement(child, 'with-param')) {
+                continue;
+            }
+            const name = xmlGetAttribute(child, 'name');
+            if (!name) {
+                throw new Error('<xsl:with-param> requires a name attribute.');
+            }
+            if (!parameters.has(name)) {
+                throw new XPathDynamicError(
+                    'XTSE3130',
+                    `<xsl:next-iteration>: the <xsl:iterate> around it has no parameter "${name}".`
+                );
+            }
+            parameters.set(name, await this.computeVariable(context, child));
+        }
+    }
+
+    /**
+     * Implements `xsl:break`: writes its content, or the value of `select`, and ends the
+     * `xsl:iterate` around it.
+     * @param context The Expression Context.
+     * @param template The `xsl:break` element.
+     * @param output The output.
+     */
+    protected async xsltBreak(context: ExprContext, template: XNode, output?: XNode) {
+        this.checkIsLastInIterate(template);
+
+        const { iteration } = context;
+        const select = xmlGetAttribute(template, 'select');
+        if (select) {
+            this.rejectSelectWithContent(template, 'XTSE3125');
+            this.writeItems(context, select, output || this.outputDocument);
+        } else {
+            await this.xsltChildNodes(context, template, output);
+        }
+        iteration.isBroken = true;
+    }
+
+    /**
+     * Checks that `xsl:break` or `xsl:next-iteration` is the last instruction of an
+     * `xsl:iterate`. Between them, there can only be conditional instructions and `xsl:try`,
+     * where it is also the last one. So there is nothing else to run after it.
+     */
+    private checkIsLastInIterate(template: XNode): void {
+        if (this.lastInstructions.has(template)) {
             return;
         }
 
-        // Initialize accumulators from xsl:param children
-        const accumulators: { [name: string]: any } = {};
-        const paramElements = Array.from(template.childNodes || []).filter(
-            (node) => node.nodeType === DOM_ELEMENT_NODE &&
-                     (node as XNode).localName === 'param' &&
-                     this.isXsltElement(node as XNode)
-        ) as XNode[];
+        const allowedParents = ['if', 'choose', 'when', 'otherwise', 'try', 'catch', 'iterate'];
+        const isAllowedParent = (element: XNode) => element?.nodeType === DOM_ELEMENT_NODE &&
+            allowedParents.some((name) => this.isXsltElement(element, name));
+        // They may come after the instruction, since they don't run after it
+        const alternatives = ['when', 'otherwise', 'catch', 'on-completion', 'fallback'];
+        const runsAfter = (node: XNode) => (node.nodeType === DOM_ELEMENT_NODE
+            ? !alternatives.some((name) => this.isXsltElement(node, name))
+            : this.isTextNode(node) && !isWhitespaceText(node));
 
-        // Initialize each accumulator
-        for (const paramNode of paramElements) {
-            const paramName = xmlGetAttribute(paramNode, 'name');
-            if (!paramName) {
-                throw new Error('<xsl:param> in <xsl:iterate> requires a name attribute.');
-            }
-
-            // Get initial value from select attribute
-            const selectValue = xmlGetAttribute(paramNode, 'select');
-            let initialValue: any = new StringValue('');
-
-            if (selectValue) {
-                initialValue = this.xPath.xPathEval(selectValue, context);
-            }
-
-            accumulators[paramName] = initialValue;
-        }
-
-        // Iterate over items
-        for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-
-            // Create iteration context with current item as context node
-            const iterationContext = context.clone([item], 0);
-
-            // Add accumulators to the context as variables
-            for (const accName in accumulators) {
-                if (Object.prototype.hasOwnProperty.call(accumulators, accName)) {
-                    iterationContext.variables[accName] = accumulators[accName];
+        let node = template;
+        do {
+            for (let next = node.nextSibling; next; next = next.nextSibling) {
+                if (runsAfter(next)) {
+                    throw new XPathDynamicError(
+                        'XTSE3120',
+                        `<${template.nodeName}> must be the last instruction of <xsl:iterate>, but there is more after it.`
+                    );
                 }
             }
-
-            // Process the iteration body (excluding xsl:param, xsl:on-completion, xsl:next-iteration)
-            const allBodyNodes = Array.from(template.childNodes || []);
-
-            // Process iteration body
-            for (const bodyNode of allBodyNodes) {
-                if (bodyNode.nodeType === DOM_ELEMENT_NODE) {
-                    const elem = bodyNode as XNode;
-                    // Skip XSLT special elements
-                    if (this.isXsltElement(elem) &&
-                        (elem.localName === 'param' ||
-                         elem.localName === 'on-completion' ||
-                         elem.localName === 'next-iteration')) {
-                        continue;
-                    }
-                }
-
-                await this.xsltProcessContext(iterationContext, bodyNode, output);
+            node = node.parentNode;
+            if (!isAllowedParent(node)) {
+                throw new XPathDynamicError(
+                    'XTSE3120',
+                    `<${template.nodeName}> must be inside <xsl:iterate>, directly or in conditional instructions.`
+                );
             }
+        } while (!this.isXsltElement(node, 'iterate'));
+        this.lastInstructions.add(template);
+    }
 
-            // Process xsl:next-iteration to update accumulators
-            const nextIterationElements = Array.from(template.childNodes || []).filter(
-                (node) => node.nodeType === DOM_ELEMENT_NODE &&
-                         this.isXsltElement(node as XNode, 'next-iteration')
-            ) as XNode[];
+    /**
+     * Implements `xsl:where-populated` (XSLT 3.0 section 8.4): writes the items that its
+     * content gives, except the empty ones, such as an element without children or an empty
+     * string. The attributes of an element are not children.
+     * @param context The Expression Context.
+     * @param template The `xsl:where-populated` element.
+     * @param output The output.
+     */
+    protected async xsltWherePopulated(context: ExprContext, template: XNode, output?: XNode) {
+        const destination = output || this.outputDocument;
+        const fragment = domCreateDocumentFragment(this.outputDocument);
+        // The namespaces declared around the content don't need to be declared again
+        fragment.parentNode = destination;
+        await this.xsltChildNodes(context, template, fragment);
 
-            if (nextIterationElements.length > 0) {
-                const nextIteration = nextIterationElements[0];
-                const withParamElements = Array.from(nextIteration.childNodes || []).filter(
-                    (node) => node.nodeType === DOM_ELEMENT_NODE &&
-                             this.isXsltElement(node as XNode, 'with-param')
-                ) as XNode[];
-
-                // Update accumulators with new values from xsl:with-param
-                for (const withParam of withParamElements) {
-                    const paramName = xmlGetAttribute(withParam, 'name');
-                    if (!paramName) {
-                        throw new Error('<xsl:with-param> requires a name attribute.');
-                    }
-
-                    const selectValue = xmlGetAttribute(withParam, 'select');
-                    if (selectValue) {
-                        const newValue = this.xPath.xPathEval(selectValue, iterationContext);
-                        accumulators[paramName] = newValue;
-                    }
-                }
+        for (const node of fragment.childNodes) {
+            const item = this.writtenItems.get(node);
+            if (this.isEmptyNode(node) || item?.nodeValue === '') {
+                continue;
+            }
+            if (item) {
+                this.writeItem(destination, item);
+            } else if (node.nodeType === DOM_ATTRIBUTE_NODE) {
+                this.xsltCopy(destination, node);
+            } else {
+                node.siblingPosition = destination.childNodes.length;
+                domAppendChild(destination, node);
             }
         }
+    }
 
-        // After iteration, process xsl:on-completion if present
-        const onCompletionElements = Array.from(template.childNodes || []).filter(
-            (node) => node.nodeType === DOM_ELEMENT_NODE &&
-                     this.isXsltElement(node as XNode, 'on-completion')
-        ) as XNode[];
-
-        if (onCompletionElements.length > 0) {
-            const onCompletion = onCompletionElements[0];
-
-            // on-completion inherits the xsl:iterate instruction's context item/position/size.
-            const completionContext = context.clone();
-
-            // Add final accumulators to context
-            for (const accName in accumulators) {
-                if (Object.prototype.hasOwnProperty.call(accumulators, accName)) {
-                    completionContext.variables[accName] = accumulators[accName];
-                }
-            }
-
-            // Process on-completion body
-            await this.xsltChildNodes(completionContext, onCompletion, output);
+    /** Whether a node has no content: no children, except empty text, or an empty value. */
+    private isEmptyNode(node: XNode): boolean {
+        if (node.nodeType !== DOM_ELEMENT_NODE) {
+            return !node.nodeValue;
         }
+        return node.childNodes.every(
+            (child) => child.nodeType === DOM_ATTRIBUTE_NODE || (this.isTextNode(child) && !child.nodeValue)
+        );
     }
 
     /**
@@ -5279,7 +5342,7 @@ export class Xslt {
         if (select) {
             return this.xPath.xPathEval(select, context);
         }
-        if (!this.isXsltElement(template, 'with-param')) {
+        if (!this.isXsltElement(template, 'with-param') && !this.isXsltElement(template.parentNode, 'iterate')) {
             const filteredParameter = this.options.parameters.filter((p) => p.name === name);
             if (filteredParameter.length > 0) {
                 return this.toNodeValue(filteredParameter[0].value);

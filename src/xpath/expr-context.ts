@@ -188,6 +188,12 @@ export class ExprContext {
     regexGroups?: string[];
 
     /**
+     * The iteration of the closest `xsl:iterate`: whether `xsl:break` ended the loop, and the
+     * parameters that `xsl:next-iteration` gives to the next one.
+     */
+    iteration?: { isBroken: boolean; parameters: Map<string, NodeValue> };
+
+    /**
      * Current group from xsl:for-each-group for current-group() function.
      * Contains the nodes/items in the current group being processed.
      */
@@ -269,6 +275,7 @@ export class ExprContext {
         this.parent = opt_parent || null;
         this.variableParent = this.parent;
         this.globalContext = opt_parent?.globalContext;
+        this.iteration = opt_parent?.iteration;
         this.passedParameters = opt_parent?.passedParameters;
         this.tunnelParameters = opt_parent?.tunnelParameters;
         this.caseInsensitive = opt_caseInsensitive || false;

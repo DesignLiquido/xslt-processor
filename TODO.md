@@ -50,8 +50,6 @@ These are incomplete:
 
 ### Missing instructions and declarations
 
-- [ ] `xsl:break`
-- [ ] `xsl:where-populated`
 - [ ] `xsl:source-document`
 - [ ] `xsl:assert`
 - [ ] `xsl:map` and `xsl:map-entry`
@@ -60,8 +58,6 @@ These are incomplete:
 ### Incomplete instructions
 
 - [ ] `xsl:accumulator`: declarations are accepted, but the rules never run, and `accumulator-before()` and `accumulator-after()` don't exist.
-- [ ] `xsl:iterate`: `xsl:next-iteration` has to be a direct child, and cannot be inside `xsl:choose` or `xsl:if`.
-- [ ] `xsl:iterate`: `position()` and `last()` are always 1.
 - [ ] `xsl:try`: the `select` attribute, text written directly inside it, and the `$err:*` variables in `xsl:catch`.
 - [ ] `xsl:evaluate`: `xsl:with-param`.
 - [ ] `xsl:on-empty` and `xsl:on-non-empty` only work inside `xsl:for-each`, `xsl:for-each-group` and `xsl:apply-templates`, not inside elements.
