@@ -131,4 +131,31 @@ describe('xsl:copy-of and xsl:copy with atomic values', () => {
             '<o>12</o>'
         );
     });
+
+    describe('namespace declarations', () => {
+        const source = '<r xmlns:q="urn:q" xmlns:z="urn:z"><q:e xmlns:y="urn:y" q:a="1" xml:lang="en"/></r>';
+        const run = (content: string) => {
+            const xmlParser = new XmlParser();
+            return new Xslt().xsltProcess(
+                xmlParser.xmlParse(source),
+                xmlParser.xmlParse(
+                    '<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">' +
+                        `<xsl:template match="/">${content}</xsl:template></xsl:stylesheet>`
+                )
+            );
+        };
+
+        it('are copied, even if they are not used', async () => {
+            assert.equal(await run('<xsl:copy-of select="."/>'), source);
+            assert.equal(await run('<xsl:for-each select="r"><xsl:copy/></xsl:for-each>'), '<r xmlns:q="urn:q" xmlns:z="urn:z"/>');
+        });
+
+        it('are only copied if they are used with copy-namespaces="no"', async () => {
+            assert.equal(
+                await run('<xsl:copy-of select="." copy-namespaces="no"/>'),
+                '<r><q:e xmlns:q="urn:q" q:a="1" xml:lang="en"/></r>'
+            );
+            assert.equal(await run('<xsl:for-each select="r"><xsl:copy copy-namespaces="no"/></xsl:for-each>'), '<r/>');
+        });
+    });
 });

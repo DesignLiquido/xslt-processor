@@ -1,5 +1,10 @@
 import { DOM_ATTRIBUTE_NODE, DOM_ELEMENT_NODE, DOM_NAMESPACE_NODE } from '../constants';
 
+/** Whether an attribute is `xmlns` or `xmlns:prefix`. */
+export function isNamespaceDeclaration(attribute: XNode): boolean {
+    return attribute.nodeName === 'xmlns' || attribute.nodeName.startsWith('xmlns:');
+}
+
 // operate on native DOM nodes.
 /**
  * Our W3C DOM Node implementation. Note we call it XNode because we

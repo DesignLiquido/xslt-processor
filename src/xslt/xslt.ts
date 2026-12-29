@@ -19,6 +19,7 @@ import {
     domCreateTextNode,
     domGetAttributeValue,
     domSetAttribute,
+    isNamespaceDeclaration,
     xmlGetAttribute,
     xmlTransformedText,
     xmlToJson,
@@ -66,6 +67,7 @@ import {
     matchesItemPattern,
     collectAndExpandTemplates,
     nodeMatchesPattern,
+    expandModeName,
     findNextRules,
     matchesMode,
     resolveMode,
@@ -204,6 +206,9 @@ export class Xslt {
 
     /** The `xsl:break` and `xsl:next-iteration` elements whose position was already checked. */
     private lastInstructions: WeakSet<XNode> = new WeakSet();
+
+    /** The `on-no-match` of the declared modes, by expanded name, which is empty for the unnamed mode. */
+    private onNoMatch: Map<string, string> = new Map();
 
     /** The items that gave the text nodes written by `writeItem`. */
     private writtenItems: WeakMap<XNode, ItemNode> = new WeakMap();
@@ -427,6 +432,7 @@ export class Xslt {
         this.outputDocument = outputDocument;
         // The previous transformation of this instance may have used other values.
         this.resetOutputProperties();
+        this.onNoMatch.clear();
         this.version = '';
         this.forwardsCompatible = false;
         const expressionContext = new ExprContext([xmlDoc]);
@@ -517,7 +523,11 @@ export class Xslt {
                     await this.xsltComment(context, template, output);
                     break;
                 case 'copy':
-                    node = this.xsltCopy(output || this.outputDocument, context.nodeList[context.position]);
+                    node = this.xsltCopy(
+                        output || this.outputDocument,
+                        context.nodeList[context.position],
+                        this.isYes(xmlGetAttribute(template, 'copy-namespaces') ?? 'yes')
+                    );
                     if (node) {
                         await this.applyAttributeSets(context, node, xmlGetAttribute(template, 'use-attribute-sets'));
                         await this.xsltChildNodes(context, template, node);
@@ -525,7 +535,12 @@ export class Xslt {
                     break;
                 case 'copy-of':
                     select = xmlGetAttribute(template, 'select');
-                    this.writeItems(context, select, output || this.outputDocument);
+                    this.writeItems(
+                        context,
+                        select,
+                        output || this.outputDocument,
+                        this.isYes(xmlGetAttribute(template, 'copy-namespaces') ?? 'yes')
+                    );
                     break;
                 case 'accumulator':
                     this.xsltAccumulator(context, template);
@@ -594,11 +609,11 @@ export class Xslt {
                     // xsl:non-matching-substring is handled inside xsltAnalyzeString.
                     throw new Error(`<xsl:non-matching-substring> must be a child of <xsl:analyze-string>.`);
                 case 'on-empty':
-                    // xsl:on-empty is handled inside sequence-generating instructions.
-                    throw new Error(`<xsl:on-empty> must be a child of a sequence-generating instruction like <xsl:for-each>, <xsl:for-each-group>, or <xsl:apply-templates>.`);
+                    // xsl:on-empty is handled inside xsltConditionalContent, and by the instructions that go through sequences.
+                    throw new Error(`<xsl:on-empty> is not allowed inside this instruction.`);
                 case 'on-non-empty':
-                    // xsl:on-non-empty is handled inside sequence-generating instructions.
-                    throw new Error(`<xsl:on-non-empty> must be a child of a sequence-generating instruction like <xsl:for-each>, <xsl:for-each-group>, or <xsl:apply-templates>.`);
+                    // xsl:on-non-empty is handled inside xsltConditionalContent, and by the instructions that go through sequences.
+                    throw new Error(`<xsl:on-non-empty> is not allowed inside this instruction.`);
                 case 'next-iteration':
                     await this.xsltNextIteration(context, template);
                     break;
@@ -768,13 +783,13 @@ export class Xslt {
 
         if (nodes.length === 0) {
             if (onEmpty) {
-                await this.xsltChildNodes(context.clone(), onEmpty, output);
+                await this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
             }
             return;
         }
 
         if (onNonEmpty) {
-            await this.xsltChildNodes(context.clone(), onNonEmpty, output);
+            await this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
             return;
         }
 
@@ -796,73 +811,50 @@ export class Xslt {
         // The templates executed for each selected node have the values of the
         // xsl:with-param elements, but not the variables of this template.
         const paramContext = await this.xsltWithParam(context, template);
-        const modifiedContext = paramContext.clone(sortContext.nodeList);
-        // Process nodes in sorted order (document order without xsl:sort), selecting the BEST matching template for each node.
-        // This is the XSLT 3.0 compliant behavior - only ONE template executes per node.
-        for (let j = 0; j < modifiedContext.contextSize(); ++j) {
-            const currentNode = modifiedContext.nodeList[j];
-            // Handle text nodes - check for templates matching text() first (per XSLT 1.0 spec)
-            if (this.isTextNode(currentNode)) {
-                // Check if there's a template matching text() nodes
-                const textNodeContext = paramContext.clone([currentNode], 0);
-                textNodeContext.inApplyTemplates = true;
+        await this.applyTemplateRules(sortContext.nodeList, expandedTemplates, effectiveMode, paramContext, output);
+    }
 
-                const textSelection = selectBestTemplate(
-                    expandedTemplates,
-                    textNodeContext,
-                    this.matchResolver,
-                    this.xPath,
-                    this.warningsCallback
+    /**
+     * Executes, for each node of a list, the best template that matches it, or the built-in one.
+     * @param nodes The nodes, in the order to process them.
+     * @param templates The template rules of the mode.
+     * @param mode The mode.
+     * @param context The context, with the parameters for the templates.
+     * @param output The output node.
+     */
+    private async applyTemplateRules(
+        nodes: XNode[],
+        templates: TemplatePriorityInterface[],
+        mode: string | null,
+        context: ExprContext,
+        output?: XNode
+    ): Promise<void> {
+        for (let i = 0; i < nodes.length; ++i) {
+            const node = nodes[i];
+            const nodeContext = context.clone([node], 0);
+            nodeContext.inApplyTemplates = true;
+
+            const selection = selectBestTemplate(
+                templates,
+                nodeContext,
+                this.matchResolver,
+                this.xPath,
+                this.warningsCallback
+            );
+            if (selection.hasConflict && !this.isTextNode(node)) {
+                emitConflictWarning(selection, node, this.warningsCallback);
+            }
+
+            if (selection.selectedTemplate) {
+                await this.executeTemplateRule(
+                    selection,
+                    mode,
+                    node,
+                    this.createTemplateContext(context, nodes, i),
+                    output
                 );
-
-                if (textSelection.selectedTemplate) {
-                    await this.executeTemplateRule(
-                        textSelection,
-                        effectiveMode,
-                        currentNode,
-                        this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
-                        output
-                    );
-                } else {
-                    // No matching template - use built-in behavior (copy text)
-                    this.copySourceText(currentNode, output);
-                }
             } else {
-                // For non-text nodes, select the BEST matching template based on priority
-                const clonedContext = modifiedContext.clone(
-                    [currentNode],
-                    0
-                );
-                clonedContext.inApplyTemplates = true;
-
-                // Select the best template according to XSLT conflict resolution rules
-                const selection = selectBestTemplate(
-                    expandedTemplates,
-                    clonedContext,
-                    this.matchResolver,
-                    this.xPath,
-                    this.warningsCallback
-                );
-
-                // Emit warning if there's a conflict
-                if (selection.hasConflict) {
-                    emitConflictWarning(selection, currentNode, this.warningsCallback);
-                }
-
-                // Execute ONLY the selected template (not all matching templates)
-                // We directly execute the template children here, bypassing xsltTemplate's
-                // own matching logic since we've already determined this is the best match.
-                if (selection.selectedTemplate) {
-                    await this.executeTemplateRule(
-                        selection,
-                        effectiveMode,
-                        currentNode,
-                        this.createTemplateContext(modifiedContext, modifiedContext.nodeList, j),
-                        output
-                    );
-                } else {
-                    await this.executeBuiltInRule(currentNode, expandedTemplates, effectiveMode, paramContext, output);
-                }
+                await this.executeBuiltInRule(node, templates, mode, context, output);
             }
         }
     }
@@ -893,86 +885,6 @@ export class Xslt {
         const templateContext = context.clone(nodes, position);
         templateContext.inApplyTemplates = true;
         return templateContext;
-    }
-
-    /**
-     * Helper method to apply the built-in template for elements.
-     * The built-in template recursively applies templates to children.
-     */
-    private async applyBuiltInTemplate(
-        node: XNode,
-        expandedTemplates: TemplatePriorityInterface[],
-        mode: string | null,
-        paramContext: ExprContext,
-        output?: XNode
-    ): Promise<void> {
-        if (!node.childNodes || node.childNodes.length === 0) {
-            return;
-        }
-
-        const childNodes = this.getChildNodesToProcess(node);
-
-        // The built-in template passes its parameters on since XSLT 2.0 (section 6.6).
-        // In XSLT 1.0, only tunnel parameters go through it.
-        const isXslt1 = parseFloat(this.version || '1.0') < 2;
-        paramContext = paramContext.createTemplateScope(
-            isXslt1 ? new Map() : paramContext.passedParameters,
-            paramContext.tunnelParameters
-        );
-
-        for (let i = 0; i < childNodes.length; ++i) {
-            const childNode = childNodes[i];
-            if (this.isTextNode(childNode)) {
-                // Check for text-matching templates first
-                const textContext = paramContext.clone([childNode], 0);
-                textContext.inApplyTemplates = true;
-                const textSelection = selectBestTemplate(
-                    expandedTemplates,
-                    textContext,
-                    this.matchResolver,
-                    this.xPath,
-                    this.warningsCallback
-                );
-                if (textSelection.selectedTemplate) {
-                    await this.executeTemplateRule(
-                        textSelection,
-                        mode,
-                        childNode,
-                        this.createTemplateContext(paramContext, childNodes, i),
-                        output
-                    );
-                } else {
-                    // Built-in text template: copy text
-                    this.copySourceText(childNode, output);
-                }
-            } else {
-                // For element nodes, recursively select best template
-                const childContext = paramContext.clone([childNode], 0);
-                childContext.inApplyTemplates = true;
-                const childSelection = selectBestTemplate(
-                    expandedTemplates,
-                    childContext,
-                    this.matchResolver,
-                    this.xPath,
-                    this.warningsCallback
-                );
-                if (childSelection.hasConflict) {
-                    emitConflictWarning(childSelection, childNode, this.warningsCallback);
-                }
-                if (childSelection.selectedTemplate) {
-                    await this.executeTemplateRule(
-                        childSelection,
-                        mode,
-                        childNode,
-                        this.createTemplateContext(paramContext, childNodes, i),
-                        output
-                    );
-                } else if (childNode.nodeType === DOM_ELEMENT_NODE) {
-                    // Recursively apply built-in template
-                    await this.applyBuiltInTemplate(childNode, expandedTemplates, mode, paramContext, output);
-                }
-            }
-        }
     }
 
     /**
@@ -1108,9 +1020,10 @@ export class Xslt {
     }
 
     /**
-     * Executes the built-in template of a node, when no other template matches it: templates
-     * are applied to the children of an element or a document, and the text of a text node or
-     * an attribute is copied (XSLT 1.0 section 5.8).
+     * Executes the built-in template of a node, when no other template matches it. By default,
+     * templates are applied to the children of an element or a document, and the text of a
+     * text node or an attribute is copied (XSLT 1.0 section 5.8). The `on-no-match` attribute
+     * of `xsl:mode` chooses another set of built-in templates (XSLT 3.0 section 6.7).
      * @param node The node.
      * @param templates The template rules to apply to its children.
      * @param mode The current mode.
@@ -1124,13 +1037,58 @@ export class Xslt {
         context: ExprContext,
         output?: XNode
     ): Promise<void> {
-        if (node.nodeType === DOM_ELEMENT_NODE || node.nodeType === DOM_DOCUMENT_NODE) {
-            await this.applyBuiltInTemplate(node, templates, mode, context, output);
-        } else if (this.isTextNode(node)) {
-            this.copySourceText(node, output);
-        } else if (node.nodeType === DOM_ATTRIBUTE_NODE && output) {
-            this.appendText(node.nodeValue, output);
+        const onNoMatch = this.onNoMatch.get(mode ?? '') ?? 'text-only-copy';
+        const isDocument = node.nodeType === DOM_DOCUMENT_NODE || node.nodeType === DOM_DOCUMENT_FRAGMENT_NODE;
+        const isElement = node.nodeType === DOM_ELEMENT_NODE;
+        const destination = output || this.outputDocument;
+
+        switch (onNoMatch) {
+            case 'fail':
+                throw new XPathDynamicError(
+                    'XTDE0555',
+                    `No template matches the node "${node.nodeName}"${mode ? ` in the mode "${mode}"` : ''}.`
+                );
+            case 'deep-copy':
+                this.xsltCopyOf(destination, node);
+                return;
+            case 'deep-skip':
+                if (!isDocument) {
+                    return;
+                }
+                break;
+            case 'shallow-copy':
+                if (!isDocument) {
+                    output = this.xsltCopy(destination, node);
+                }
+                break;
+            case 'text-only-copy':
+                if (!isDocument && !isElement) {
+                    const hasText = this.isTextNode(node) || node.nodeType === DOM_ATTRIBUTE_NODE;
+                    if (hasText && output) {
+                        this.appendText(node.nodeValue, output);
+                    }
+                    return;
+                }
+                break;
         }
+        if (!isDocument && !isElement) {
+            return;
+        }
+
+        // The built-in template passes its parameters on since XSLT 2.0 (section 6.6).
+        // In XSLT 1.0, only tunnel parameters go through it.
+        const isXslt1 = parseFloat(this.version || '1.0') < 2;
+        const childContext = context.createTemplateScope(
+            isXslt1 ? new Map() : context.passedParameters,
+            context.tunnelParameters
+        );
+        if (isElement && (onNoMatch === 'shallow-copy' || onNoMatch === 'shallow-skip')) {
+            const attributes = node.childNodes.filter(
+                (child) => child.nodeType === DOM_ATTRIBUTE_NODE && !isNamespaceDeclaration(child)
+            );
+            await this.applyTemplateRules(attributes, templates, mode, childContext, output);
+        }
+        await this.applyTemplateRules(this.getChildNodesToProcess(node), templates, mode, childContext, output);
     }
 
     /**
@@ -1264,9 +1222,10 @@ export class Xslt {
      * Implements `xsl:copy` for all node types.
      * @param {XNode} destination the node being copied to, part of output document.
      * @param {XNode} source the node being copied, part in input document.
+     * @param copyNamespaces Whether to copy the namespaces that an element declares, even if it doesn't use them.
      * @returns {XNode|null} If an element node was created, the element node. Otherwise, null.
      */
-    protected xsltCopy(destination: XNode, source: XNode): XNode {
+    protected xsltCopy(destination: XNode, source: XNode, copyNamespaces = true): XNode {
         if (source instanceof ItemNode) {
             this.writeItem(destination, source);
             return null;
@@ -1280,6 +1239,16 @@ export class Xslt {
                 // Only add the namespace declaration if not already declared by an ancestor
                 if (!this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.namespaceUri)) {
                     domSetAttribute(node, nsAttr, source.namespaceUri);
+                }
+            }
+            for (const attribute of copyNamespaces ? source.childNodes : []) {
+                const { nodeName, nodeValue } = attribute;
+                if (
+                    attribute.nodeType === DOM_ATTRIBUTE_NODE &&
+                    isNamespaceDeclaration(attribute) &&
+                    !this.isNamespaceDeclaredOnAncestor(destination, nodeName, nodeValue)
+                ) {
+                    domSetAttribute(node, nodeName, nodeValue);
                 }
             }
             // Set siblingPosition to preserve insertion order during serialization
@@ -1307,7 +1276,7 @@ export class Xslt {
             domSetAttribute(destination, source.nodeName, source.nodeValue);
 
             // If the attribute has a namespace prefix, ensure xmlns declaration exists
-            if (source.prefix && source.namespaceUri &&
+            if (source.prefix && source.namespaceUri && source.prefix !== 'xml' &&
                 source.prefix !== 'xmlns' && !source.nodeName.startsWith('xmlns')) {
                 const nsAttr = `xmlns:${source.prefix}`;
                 if (!this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.namespaceUri)) {
@@ -1389,16 +1358,18 @@ export class Xslt {
      * @param {XNode} destination the node being copied to, part of output document.
      * @param {XNode} source the node being copied, part in input document.
      */
-    protected xsltCopyOf(destination: XNode, source: XNode): void {
+    protected xsltCopyOf(destination: XNode, source: XNode, copyNamespaces = true): void {
         if (source.nodeType == DOM_DOCUMENT_FRAGMENT_NODE || source.nodeType == DOM_DOCUMENT_NODE) {
             for (let i = 0; i < source.childNodes.length; ++i) {
-                this.xsltCopyOf(destination, source.childNodes[i]);
+                this.xsltCopyOf(destination, source.childNodes[i], copyNamespaces);
             }
         } else {
-            const node = this.xsltCopy(destination, source);
+            const node = this.xsltCopy(destination, source, copyNamespaces);
             if (node) {
-                for (let i = 0; i < source.childNodes.length; ++i) {
-                    this.xsltCopyOf(node, source.childNodes[i]);
+                for (const child of source.childNodes) {
+                    if (child.nodeType !== DOM_ATTRIBUTE_NODE || copyNamespaces || !isNamespaceDeclaration(child)) {
+                        this.xsltCopyOf(node, child, copyNamespaces);
+                    }
                 }
             }
         }
@@ -1782,13 +1753,13 @@ export class Xslt {
 
         if (nodes.length === 0) {
             if (onEmpty) {
-                await this.xsltChildNodes(context.clone(), onEmpty, output);
+                await this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
             }
             return;
         }
 
         if (onNonEmpty) {
-            await this.xsltChildNodes(context.clone(), onNonEmpty, output);
+            await this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
             return;
         }
 
@@ -1844,7 +1815,7 @@ export class Xslt {
         const items = this.xPath.xPathEvalItems(select, context);
         if (items.length === 0) {
             if (onEmpty) {
-                await this.xsltChildNodes(context.clone(), onEmpty, output);
+                await this.writeSelectOrContent(context.clone(), onEmpty, output, 'XTSE3185');
             }
             return;
         }
@@ -1865,7 +1836,7 @@ export class Xslt {
         }
 
         if (onNonEmpty) {
-            await this.xsltChildNodes(context.clone(), onNonEmpty, output);
+            await this.writeSelectOrContent(context.clone(), onNonEmpty, output, 'XTSE3185');
             return;
         }
 
@@ -2101,9 +2072,7 @@ export class Xslt {
             const iteration = { isBroken: false, parameters: new Map(parameters) };
             iterationContext.iteration = iteration;
 
-            for (const node of body) {
-                await this.xsltProcessContext(iterationContext, node, output);
-            }
+            await this.xsltSequenceConstructor(iterationContext, body, output);
 
             if (iteration.isBroken) {
                 return;
@@ -2159,14 +2128,27 @@ export class Xslt {
         this.checkIsLastInIterate(template);
 
         const { iteration } = context;
+        await this.writeSelectOrContent(context, template, output, 'XTSE3125');
+        iteration.isBroken = true;
+    }
+
+    /**
+     * Writes the value of the `select` attribute of an instruction, or its content.
+     * @param errorCode The code of the error if there are both.
+     */
+    private async writeSelectOrContent(
+        context: ExprContext,
+        template: XNode,
+        output: XNode | undefined,
+        errorCode: string
+    ): Promise<void> {
         const select = xmlGetAttribute(template, 'select');
         if (select) {
-            this.rejectSelectWithContent(template, 'XTSE3125');
+            this.rejectSelectWithContent(template, errorCode);
             this.writeItems(context, select, output || this.outputDocument);
         } else {
             await this.xsltChildNodes(context, template, output);
         }
-        iteration.isBroken = true;
     }
 
     /**
@@ -2219,16 +2201,25 @@ export class Xslt {
      */
     protected async xsltWherePopulated(context: ExprContext, template: XNode, output?: XNode) {
         const destination = output || this.outputDocument;
-        const fragment = domCreateDocumentFragment(this.outputDocument);
-        // The namespaces declared around the content don't need to be declared again
-        fragment.parentNode = destination;
+        const fragment = this.createOutputFragment(destination);
         await this.xsltChildNodes(context, template, fragment);
+        this.moveNodes(fragment, destination, (node) => !this.isEmptyNode(node));
+    }
 
-        for (const node of fragment.childNodes) {
+    /**
+     * Creates a fragment for nodes that are moved to an output node afterwards. The namespaces
+     * declared around the output don't need to be declared again.
+     */
+    private createOutputFragment(destination: XNode): XNode {
+        const fragment = domCreateDocumentFragment(this.outputDocument);
+        fragment.parentNode = destination;
+        return fragment;
+    }
+
+    /** Moves the nodes of a fragment to the end of an output node, except those that a filter rejects. */
+    private moveNodes(fragment: XNode, destination: XNode, filter: (node: XNode) => boolean): void {
+        for (const node of fragment.childNodes.filter(filter)) {
             const item = this.writtenItems.get(node);
-            if (this.isEmptyNode(node) || item?.nodeValue === '') {
-                continue;
-            }
             if (item) {
                 this.writeItem(destination, item);
             } else if (node.nodeType === DOM_ATTRIBUTE_NODE) {
@@ -2243,7 +2234,7 @@ export class Xslt {
     /** Whether a node has no content: no children, except empty text, or an empty value. */
     private isEmptyNode(node: XNode): boolean {
         if (node.nodeType !== DOM_ELEMENT_NODE) {
-            return !node.nodeValue;
+            return !node.nodeValue || this.writtenItems.get(node)?.nodeValue === '';
         }
         return node.childNodes.every(
             (child) => child.nodeType === DOM_ATTRIBUTE_NODE || (this.isTextNode(child) && !child.nodeValue)
@@ -3283,7 +3274,7 @@ export class Xslt {
             // Get mode properties
             const visibility = (xmlGetAttribute(template, 'visibility') || 'public') as ComponentVisibility;
             const streamableAttr = xmlGetAttribute(template, 'streamable');
-            const onNoMatch = xmlGetAttribute(template, 'on-no-match');
+            const onNoMatch = this.getOnNoMatch(template);
             const onMultipleMatch = xmlGetAttribute(template, 'on-multiple-match');
 
             const streamable = streamableAttr === 'yes';
@@ -4042,6 +4033,59 @@ export class Xslt {
     }
 
     /**
+     * Collects the `on-no-match` attributes of the `xsl:mode` declarations. The one with the
+     * highest import precedence is used.
+     * @param tree The stylesheet, with the imported ones.
+     */
+    private collectModes(tree: StylesheetTree): void {
+        for (const level of tree.levels) {
+            const declared = new Map<string, string>();
+            for (const declaration of level.declarations) {
+                if (declaration.nodeType !== DOM_ELEMENT_NODE || !this.isXsltElement(declaration, 'mode')) {
+                    continue;
+                }
+                const mode = this.getDeclaredMode(declaration);
+                const onNoMatch = this.getOnNoMatch(declaration);
+                if (!onNoMatch) {
+                    continue;
+                }
+                if ((declared.get(mode) ?? onNoMatch) !== onNoMatch) {
+                    throw new XPathDynamicError(
+                        'XTSE0545',
+                        `<${declaration.nodeName}>: the mode has declarations with different values of on-no-match.`
+                    );
+                }
+                declared.set(mode, onNoMatch);
+            }
+            declared.forEach((onNoMatch, mode) => {
+                // The unnamed mode of a used package is private, and the modes of the main one are chosen first
+                const isUsedPackage = this.currentPackage && !this.currentPackage.isTopLevel;
+                if (!isUsedPackage || (mode !== '' && !this.onNoMatch.has(mode))) {
+                    this.onNoMatch.set(mode, onNoMatch);
+                }
+            });
+        }
+    }
+
+    /** The expanded name of the mode that an `xsl:mode` declares. It is empty for the unnamed one. */
+    private getDeclaredMode(declaration: XNode): string {
+        const name = (xmlGetAttribute(declaration, 'name') ?? '').trim();
+        return name === '' || name === '#unnamed' ? '' : expandModeName(name, declaration);
+    }
+
+    private getOnNoMatch(declaration: XNode): string | undefined {
+        const value = xmlGetAttribute(declaration, 'on-no-match')?.trim();
+        const values = ['deep-copy', 'shallow-copy', 'deep-skip', 'shallow-skip', 'text-only-copy', 'fail'];
+        if (value && !values.includes(value)) {
+            throw new XPathDynamicError(
+                'XTSE0020',
+                `<${declaration.nodeName}>: "${value}" is not a valid value of on-no-match. It must be one of ${values.join(', ')}.`
+            );
+        }
+        return value || undefined;
+    }
+
+    /**
      * Collects the rules of `xsl:strip-space` and `xsl:preserve-space`.
      * @param tree The stylesheet, with the imported ones.
      * @param context The Expression Context.
@@ -4295,6 +4339,8 @@ export class Xslt {
         this.validateStylesheetAttributes(template, context);
         this.registerModuleNamespaces(tree, context);
 
+        this.collectModes(tree);
+
         context.stripWhitespace = createWhitespaceStripper(this.collectWhitespaceRules(tree, context));
         if (context.stripWhitespace && context.root?.nodeType === DOM_DOCUMENT_NODE) {
             const source = context.root;
@@ -4357,7 +4403,7 @@ export class Xslt {
         const initialContext = contextClone.createTemplateScope(initialParameters);
 
         // Now select and execute the best matching template using priority rules
-        if (tree.levels.some((level) => level.templates.length > 0)) {
+        if (this.onNoMatch.size > 0 || tree.levels.some((level) => level.templates.length > 0)) {
             const expandedTemplates = this.collectTemplates(template, null);
 
             // The transformation starts by processing the document node. Only templates that match
@@ -4430,7 +4476,7 @@ export class Xslt {
                 // No template matched the root context.
                 // Apply the built-in template: recursively process descendants at any depth.
                 if (rootNode) {
-                    await this.applyBuiltInTemplate(rootNode, expandedTemplates, null, initialContext, output);
+                    await this.executeBuiltInRule(rootNode, expandedTemplates, null, initialContext, output);
                 }
             }
         }
@@ -4694,8 +4740,9 @@ export class Xslt {
      * @param context The expression context.
      * @param select The expression.
      * @param destination The node to write to.
+     * @param copyNamespaces Whether to copy the namespaces that elements declare without using them.
      */
-    private writeItems(context: ExprContext, select: string, destination: XNode): void {
+    private writeItems(context: ExprContext, select: string, destination: XNode, copyNamespaces = true): void {
         if (this.isXslt10(context)) {
             const value = this.xPath.xPathEval(select, context);
             if (!(value instanceof NodeSetValue)) {
@@ -4705,7 +4752,7 @@ export class Xslt {
         }
 
         for (const item of this.xPath.xPathEvalItems(select, context)) {
-            this.xsltCopyOf(destination, item);
+            this.xsltCopyOf(destination, item, copyNamespaces);
         }
     }
 
@@ -5391,14 +5438,80 @@ export class Xslt {
         // Clone input context to keep variables declared here local to the
         // siblings of the children.
         const contextClone = context.clone();
-        for (let i = 0; i < template.childNodes.length; ++i) {
-            const child = template.childNodes[i];
-            // Skip attribute nodes - they are stored in childNodes but should not be
-            // processed as template content. Attributes belong to the element itself.
-            if (child.nodeType === DOM_ATTRIBUTE_NODE) {
+        // Skip attribute nodes - they are stored in childNodes but should not be
+        // processed as template content. Attributes belong to the element itself.
+        const content = template.childNodes.filter((child) => child.nodeType !== DOM_ATTRIBUTE_NODE);
+        await this.xsltSequenceConstructor(contextClone, content, output);
+    }
+
+    /**
+     * Processes the instructions of a sequence constructor, with `xsl:on-empty` and
+     * `xsl:on-non-empty` if there are any.
+     * @param context The context. The variables declared by the instructions are added to it.
+     * @param content The instructions.
+     * @param output The output.
+     */
+    private async xsltSequenceConstructor(context: ExprContext, content: XNode[], output?: XNode): Promise<void> {
+        const hasConditional = content.some((node) => {
+            const isElement = node.nodeType === DOM_ELEMENT_NODE;
+            return isElement && (this.isXsltElement(node, 'on-empty') || this.isXsltElement(node, 'on-non-empty'));
+        });
+        if (hasConditional) {
+            await this.xsltConditionalContent(context, content, output);
+            return;
+        }
+        for (const node of content) {
+            await this.xsltProcessContext(context, node, output);
+        }
+    }
+
+    /**
+     * Processes instructions that have `xsl:on-empty` or `xsl:on-non-empty` among them (XSLT 3.0
+     * section 8.4). The others are processed first. If they write anything, except empty text,
+     * `xsl:on-non-empty` is processed, in its place. Otherwise, `xsl:on-empty` is.
+     * @param context The context of the instructions.
+     * @param content The instructions.
+     * @param output The output.
+     */
+    private async xsltConditionalContent(context: ExprContext, content: XNode[], output?: XNode): Promise<void> {
+        const destination = output || this.outputDocument;
+        const isNotEmptyText = (node: XNode) => !this.isTextNode(node) || !this.isEmptyNode(node);
+
+        const parts: { instruction?: XNode; fragment: XNode }[] = [];
+        let onEmpty: XNode | undefined;
+        let isEmpty = true;
+        for (const child of content) {
+            const isElement = child.nodeType === DOM_ELEMENT_NODE;
+            if (onEmpty && (isElement || (this.isTextNode(child) && !isWhitespaceText(child)))) {
+                throw new XPathDynamicError('XTSE0010', `<${onEmpty.nodeName}> must be the last instruction of its parent.`);
+            }
+
+            if (isElement && this.isXsltElement(child, 'on-empty')) {
+                onEmpty = child;
                 continue;
             }
-            await this.xsltProcessContext(contextClone, child, output);
+            const fragment = this.createOutputFragment(destination);
+            if (isElement && this.isXsltElement(child, 'on-non-empty')) {
+                parts.push({ instruction: child, fragment });
+                continue;
+            }
+            await this.xsltProcessContext(context, child, fragment);
+            isEmpty = isEmpty && !fragment.childNodes.some(isNotEmptyText);
+            parts.push({ fragment });
+        }
+
+        if (isEmpty) {
+            if (onEmpty) {
+                await this.writeSelectOrContent(context, onEmpty, output, 'XTSE3185');
+            }
+            return;
+        }
+        for (const { instruction, fragment } of parts) {
+            if (instruction) {
+                await this.writeSelectOrContent(context, instruction, output, 'XTSE3185');
+            } else {
+                this.moveNodes(fragment, destination, isNotEmptyText);
+            }
         }
     }
 
@@ -5431,18 +5544,6 @@ export class Xslt {
             }
         }
         return null;
-    }
-
-    /**
-     * The built-in template for text nodes: copies a text node of the source document
-     * to the output. Its content is data, so braces in it are never evaluated.
-     * @param source The text node of the source document.
-     * @param output The output.
-     */
-    private copySourceText(source: XNode, output?: XNode) {
-        if (output) {
-            this.appendText(source.nodeValue, output);
-        }
     }
 
     /**

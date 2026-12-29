@@ -203,7 +203,7 @@ export function calculateDefaultPriority(
  * @param element The element that has the name, whose namespaces are used
  * @returns The local name, or `{namespace}local-name` if the name has a prefix
  */
-function expandModeName(name: string, element: XNode): string {
+export function expandModeName(name: string, element: XNode): string {
     const [prefix, localName] = name.split(':');
     if (localName === undefined) {
         return name;
