@@ -429,8 +429,8 @@ All date/time component extraction and timezone functions are implemented:
 | Function | Description |
 |----------|-------------|
 | `root($arg?)` | Get document root |
-| `base-uri($arg?)` | Get base URI |
-| `document-uri($arg?)` | Get document URI |
+| `base-uri($arg?)` | Location of the document that has the node, with the changes made by `xml:base`. Empty if it is not known |
+| `document-uri($arg?)` | Location of a document: the one given to `xmlParse()`, or the URI given to `documentLoader`. Empty for other nodes, or if it is not known |
 | `nilled($arg?)` | Check if element is nilled |
 | `node-name($arg?)` | Get node name as QName |
 | `data($arg)` | Atomize to typed values |

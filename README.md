@@ -573,6 +573,7 @@ After version 6.2.0:
   - URIs that come from nodes, as in `document(@href)`, are resolved against the document that has the node, if its location was given to `xmlParse()` or it was loaded with `documentLoader`.
 - `document()` loads the document of each item of its first argument, and uses its second argument, the node that relative URIs are resolved against. Before, it only used the first item. `document('')` gives the stylesheet module that has the expression, not always the main one.
 - The `regex` and `flags` attributes of `<xsl:analyze-string>` are attribute value templates, as the standard requires. Double the braces of the regular expression: write `[0-9]{{2}}` instead of `[0-9]{2}`, and `\p{{Lu}}` instead of `\p{Lu}`. There is a warning when they are not doubled.
+- `base-uri()` and `document-uri()` give the location of a document, if it was given to `xmlParse()` or the document was loaded with `documentLoader`, and that of the stylesheet for its own nodes. Before, `document-uri()` gave nothing, and `base-uri()` only gave the value of `xml:base`, without resolving it. An argument that is not a node is an error.
 
 #### Version 2
 
