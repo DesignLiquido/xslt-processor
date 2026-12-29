@@ -588,6 +588,10 @@ After version 6.2.0:
 - `<xsl:copy>` copies the namespace declarations of the element, as the standard requires, unless it has `copy-namespaces="no"`, which `<xsl:copy-of>` also supports. Before, it only copied the one that the name of the element uses.
 - `@*` doesn't include namespace declarations, such as `xmlns:p="..."`, as the standard requires. To read them, use the `namespace` axis, as in `namespace::p`.
 - With `outputMethod: 'json'`, the attributes of elements are written, prefixed with `@`. Before, they were left out. So an element with attributes and text is an object with a `#text` property, not a string.
+- `<xsl:function>` runs all the instructions in it, and gives all their results. Before, it only gave the first `<xsl:sequence>` or `<xsl:value-of>` with `select`, and ignored the others.
+  - `<xsl:value-of>` in a function gives a text node, as the standard requires, not a string. To get a string, declare it: `<xsl:function name="f:name" as="xs:string">`. Nodes are converted to the atomic type in `as`.
+  - A function that writes nothing gives an empty sequence, not an empty string.
+- The `protected` methods of `Xslt` that process instructions, such as `xsltChildNodes()`, are no longer `async`: most of them are generators. This only matters for classes that extend `Xslt`. In them, write `*xsltIf(...)` instead of `async xsltIf(...)`, and `yield` instead of `await`. `xsltProcess()` and `xsltProcessToDocument()` still return promises.
 - In `<xsl:iterate>`, `position()` and `last()` are the position of the item and the number of items. Before, both were always 1.
 - `<xsl:next-iteration>` must be the last instruction of `<xsl:iterate>`, or of an `<xsl:if>`, `<xsl:choose>` or `<xsl:try>` inside it, and can only have the parameters that `<xsl:iterate>` declares. Anything else is an error, as the standard requires.
 - No-break spaces are not whitespace: `<td>&#160;</td>` in a stylesheet writes the space. Before, it was removed.

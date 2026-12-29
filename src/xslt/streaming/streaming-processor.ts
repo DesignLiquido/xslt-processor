@@ -43,7 +43,7 @@ export interface StreamingChildProcessor {
      * @param template Template node containing children
      * @param output Output node for results
      */
-    processChildren(context: ExprContext, template: XNode, output?: XNode): Promise<void>;
+    processChildren(context: ExprContext, template: XNode, output?: XNode): void;
 
     /**
      * Check if a node is an XSLT element with the given local name.
@@ -149,12 +149,12 @@ export class StreamingProcessor {
      * @param output The output node.
      * @param childProcessor Callback for processing child nodes.
      */
-    async processStream(
+    processStream(
         exprContext: ExprContext,
         template: XNode,
         output: XNode | undefined,
         childProcessor: StreamingChildProcessor
-    ): Promise<void> {
+    ): void {
         // Check XSLT version
         if (!this.version || parseFloat(this.version) < 3.0) {
             throw new Error('<xsl:stream> is only supported in XSLT 3.0 or later.');
@@ -186,7 +186,7 @@ export class StreamingProcessor {
 
             // For each selected node, process its children with streaming
             for (const node of nodes) {
-                await childProcessor.processChildren(exprContext, template, output);
+                childProcessor.processChildren(exprContext, template, output);
             }
         } finally {
             // Disable streaming mode
@@ -205,12 +205,12 @@ export class StreamingProcessor {
      * @param output The output node.
      * @param childProcessor Callback for processing child nodes.
      */
-    async processFork(
+    processFork(
         exprContext: ExprContext,
         template: XNode,
         output: XNode | undefined,
         childProcessor: StreamingChildProcessor
-    ): Promise<void> {
+    ): void {
         // Check that we're in streaming mode
         if (!this.enabled) {
             throw new Error('<xsl:fork> can only be used within <xsl:stream>.');
@@ -222,7 +222,7 @@ export class StreamingProcessor {
                 // Each fork-sequence creates an independent branch
                 const copy = this.copyManager.createCopy(async (event: StreamingEventInterface) => {
                     // Process the fork-sequence with the streaming events
-                    await childProcessor.processChildren(exprContext, child, output);
+                    childProcessor.processChildren(exprContext, child, output);
                 });
 
                 // Register copy with context for event distribution
@@ -243,12 +243,12 @@ export class StreamingProcessor {
      * @param output The output node.
      * @param childProcessor Callback for processing child nodes.
      */
-    async processMerge(
+    processMerge(
         exprContext: ExprContext,
         template: XNode,
         output: XNode | undefined,
         childProcessor: StreamingChildProcessor
-    ): Promise<void> {
+    ): void {
         // Check XSLT version
         if (!this.version || parseFloat(this.version) < 3.0) {
             throw new Error('<xsl:merge> is only supported in XSLT 3.0 or later.');
@@ -321,7 +321,7 @@ export class StreamingProcessor {
                         // Process merge group with xsl:merge-action
                         for (const child of template.childNodes) {
                             if (childProcessor.isXsltElement(child, 'merge-action')) {
-                                await childProcessor.processChildren(mergeContext, child, output);
+                                childProcessor.processChildren(mergeContext, child, output);
                             }
                         }
                     }
