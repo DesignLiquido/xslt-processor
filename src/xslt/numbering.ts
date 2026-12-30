@@ -1,3 +1,5 @@
+import { toWords } from '../xpath/lib/src/functions/string-functions-30';
+
 /**
  * Numbering sequences of `xsl:number` (XSLT 1.0 section 7.7.1).
  */
@@ -9,6 +11,8 @@ export interface NumberFormatOptions {
     lang?: string | null;
     groupingSeparator?: string | null;
     groupingSize?: string | null;
+    /** Whether to write 1st or first, instead of 1 or one. Only in English. */
+    isOrdinal?: boolean;
 }
 
 /**
@@ -132,6 +136,11 @@ export function formatNumberWithToken(value: number, token: string, options: Num
     const lowercaseFirst = first.toLowerCase();
     let result: string | null = null;
 
+    const isEnglish = /^(en\b|$)/i.test(options.lang || '');
+    if (/^(w|W|Ww)$/.test(token) && isEnglish && value >= 0 && value <= MAX_NUMBER_IN_WORDS) {
+        return toCasedWords(value, token, options.isOrdinal);
+    }
+
     if (value >= 1 && isFinite(value)) {
         const system = options.letterValue === 'traditional' ? lookUp(TRADITIONAL_SYSTEMS, lowercaseFirst) : null;
         const alphabet = lookUp(ALPHABETS, lowercaseFirst);
@@ -148,10 +157,40 @@ export function formatNumberWithToken(value: number, token: string, options: Num
     }
 
     if (result === null) {
-        return toDecimal(value, token, options);
+        return toDecimal(value, token, options) + (options.isOrdinal && isEnglish && isFinite(value) ? getOrdinalSuffix(value) : '');
     }
 
     return first === lowercaseFirst ? result : result.toUpperCase();
+}
+
+const MAX_NUMBER_IN_WORDS = 999999999999999;
+
+const IRREGULAR_ORDINALS: { [cardinal: string]: string } = {
+    one: 'first',
+    two: 'second',
+    three: 'third',
+    five: 'fifth',
+    eight: 'eighth',
+    nine: 'ninth',
+    twelve: 'twelfth'
+};
+
+/** Writes a number in English: `w` gives "twenty-one", `W` gives "TWENTY-ONE", and `Ww` gives "Twenty-One". */
+function toCasedWords(value: number, token: string, isOrdinal?: boolean): string {
+    let words = toWords(value).replace(/ty (?=one|two|three|four|five|six|seven|eight|nine)/g, 'ty-');
+    if (isOrdinal) {
+        words = words.replace(/[a-z]+$/, (word) => IRREGULAR_ORDINALS[word] ?? `${word.replace(/y$/, 'ie')}th`);
+    }
+    if (token === 'Ww') {
+        return words.replace(/\b\w/g, (letter) => letter.toUpperCase());
+    }
+    return token === 'W' ? words.toUpperCase() : words;
+}
+
+function getOrdinalSuffix(value: number): string {
+    const lastDigits = Math.abs(value) % 100;
+    const isTeen = lastDigits > 10 && lastDigits < 20;
+    return (!isTeen && ['', 'st', 'nd', 'rd'][lastDigits % 10]) || 'th';
 }
 
 function lookUp<T>(table: { [first: string]: T }, first: string): T | null {

@@ -639,7 +639,7 @@ export class Xslt {
                     // Both are resolved in loadStylesheetTree, before any declaration is processed.
                     throw new Error(`<xsl:${template.localName}> must be a child of <xsl:stylesheet> or <xsl:transform>.`);
                 case 'key':
-                    this.xsltKey(context, template);
+                    yield this.xsltKey(context, template);
                     break;
                 case 'matching-substring':
                     // xsl:matching-substring is handled inside xsltAnalyzeString.
@@ -667,6 +667,13 @@ export class Xslt {
                     break;
                 case 'next-match':
                     yield this.xsltNextMatch(context, template, output);
+                    break;
+                case 'document':
+                    if (this.isXslt10(context)) {
+                        yield this.xsltUnknownInstruction(context, template, output);
+                    } else {
+                        yield this.xsltDocument(context, template, output);
+                    }
                     break;
                 case 'number':
                     this.xsltNumber(context, template, output);
@@ -2373,6 +2380,40 @@ export class Xslt {
     }
 
     /**
+     * Implements `xsl:document` (XSLT 2.0 section 11.5): gives a document with its content.
+     * Where a document can't be written, as inside an element, only the content is.
+     * @param context The Expression Context.
+     * @param template The `xsl:document` element.
+     * @param output The output.
+     */
+    protected *xsltDocument(context: ExprContext, template: XNode, output?: XNode): Task {
+        const destination = output || this.outputDocument;
+        const isItem = this.sequenceFragments.has(destination);
+        const document = domCreateDocumentFragment(this.outputDocument);
+        if (!isItem) {
+            // The namespaces declared around the output don't need to be declared again
+            document.parentNode = destination;
+        }
+        yield this.xsltChildNodes(context, template, document);
+
+        const attribute = document.childNodes.find((node) => node.nodeType === DOM_ATTRIBUTE_NODE);
+        if (attribute) {
+            throw new XPathDynamicError(
+                'XTDE0420',
+                `<${template.nodeName}>: a document can't have attributes, such as "${attribute.nodeName}".`
+            );
+        }
+        // The items are now the text of the document
+        document.childNodes.forEach((node) => this.writtenItems.delete(node));
+
+        if (isItem) {
+            this.writeSequenceItem(destination, document);
+        } else {
+            this.moveNodes(document, destination, () => true);
+        }
+    }
+
+    /**
      * Implements `xsl:map` (XSLT 3.0 section 21.1): joins the maps that its content gives,
      * usually with `xsl:map-entry`, into one.
      * @param context The Expression Context.
@@ -3719,13 +3760,17 @@ export class Xslt {
      * @param context The Expression Context.
      * @param template The template.
      */
-    protected xsltKey(context: ExprContext, template: XNode) {
-        // `name`, `match`, and `use` are required.
+    protected *xsltKey(context: ExprContext, template: XNode): Task {
+        // `name`, `match`, and `use` are required. Since XSLT 2.0, the content can replace `use`.
         const name: string = xmlGetAttribute(template, 'name');
         const match: string = xmlGetAttribute(template, 'match');
         const use: string = xmlGetAttribute(template, 'use');
 
-        if (!name || !match || !use) {
+        const hasContent = !this.isXslt10(context) && this.hasContent(template);
+        if (use && hasContent) {
+            throw new XPathDynamicError('XTSE1205', `<${template.nodeName}> must not have both a use attribute and content.`);
+        }
+        if (!name || !match || !(use || hasContent)) {
             let errorMessage = '<xsl:key> missing required parameters: ';
             if (!name) {
                 errorMessage += 'name, ';
@@ -3754,14 +3799,11 @@ export class Xslt {
         const allNodes = this.collectAllDescendants(context.root);
         for (const node of allNodes) {
             if (nodeMatchesPattern(node, match, context, this.matchResolver, this.xPath)) {
-                const nodeContext = context.clone([node]);
-                const useResult = this.xPath.xPathEval(use, nodeContext);
-                // XSLT 1.0 §12.2: when `use` yields a node-set, the node has
-                // one key value per node in it (its string-value).
-                const keyValues = useResult instanceof NodeSetValue
-                    ? Array.from(new Set(useResult.nodeSetValue().map((n: XNode) => xmlValue(n, true))))
-                    : [useResult.stringValue()];
-                for (const keyValue of keyValues) {
+                const nodeContext = context.clone([node], 0);
+                const keyValues: string[] = use
+                    ? this.evaluateKeyValues(use, nodeContext)
+                    : yield this.evaluateKeyContent(nodeContext, template);
+                for (const keyValue of Array.from(new Set(keyValues))) {
                     if (!Object.prototype.hasOwnProperty.call(context.keys[name], keyValue)) {
                         context.keys[name][keyValue] = new NodeSetValue([node]);
                     } else {
@@ -3770,6 +3812,24 @@ export class Xslt {
                 }
             }
         }
+    }
+
+    /**
+     * Evaluates the `use` attribute of `xsl:key`. If it gives nodes, the node has a key
+     * value for each: its string value (XSLT 1.0 section 12.2).
+     */
+    private evaluateKeyValues(use: string, context: ExprContext): string[] {
+        const result = this.xPath.xPathEval(use, context);
+        return result instanceof NodeSetValue
+            ? result.nodeSetValue().map((node: XNode) => xmlValue(node, true))
+            : [result.stringValue()];
+    }
+
+    /** Evaluates the content of `xsl:key`, which gives a key value for each item (XSLT 2.0 section 16.3.1). */
+    private *evaluateKeyContent(context: ExprContext, template: XNode): Task<string[]> {
+        const fragment = this.createSequenceFragment();
+        yield this.xsltChildNodes(context, template, fragment);
+        return this.takeItems(fragment).map((item) => this.itemToString(item));
     }
 
     /**
@@ -3891,23 +3951,26 @@ export class Xslt {
         const level = xmlGetAttribute(template, 'level') || 'single';
         const count = xmlGetAttribute(template, 'count');
         const from = xmlGetAttribute(template, 'from');
+        if (value && !this.isXslt10(context) && xmlGetAttribute(template, 'select')) {
+            throw new XPathDynamicError('XTSE0975', `<${template.nodeName}> must not have both value and select.`);
+        }
         const format = this.evaluateOptionalAttribute(template, 'format', context) || '1';
         const formatOptions: NumberFormatOptions = {
             lang: this.evaluateOptionalAttribute(template, 'lang', context),
             letterValue: this.evaluateOptionalAttribute(template, 'letter-value', context),
             groupingSeparator: this.evaluateOptionalAttribute(template, 'grouping-separator', context),
-            groupingSize: this.evaluateOptionalAttribute(template, 'grouping-size', context)
+            groupingSize: this.evaluateOptionalAttribute(template, 'grouping-size', context),
+            isOrdinal: !this.isXslt10(context) && !!this.evaluateOptionalAttribute(template, 'ordinal', context)
         };
 
         let numbers: number[];
 
         if (value) {
             // If value attribute is present, evaluate it as an XPath expression
-            const result = this.xPath.xPathEval(value, context);
-            numbers = [Math.round(result.numberValue())];
+            numbers = this.evaluateNumbers(value, context);
         } else {
             // Otherwise, count nodes based on level, count, and from attributes
-            numbers = this.xsltNumberCount(context, level, count, from);
+            numbers = this.xsltNumberCount(this.selectNumberedNode(context, template), level, count, from);
         }
 
         // Format the numbers (handles both single and multiple levels)
@@ -3918,6 +3981,42 @@ export class Xslt {
         const targetOutput = output || this.outputDocument;
         textNode.siblingPosition = targetOutput.childNodes.length;
         domAppendChild(targetOutput, textNode);
+    }
+
+    /** Evaluates the `value` of `xsl:number`. Since XSLT 2.0, it can have several numbers, as in `1.2.3`. */
+    private evaluateNumbers(value: string, context: ExprContext): number[] {
+        if (this.isXslt10(context)) {
+            return [Math.round(this.xPath.xPathEval(value, context).numberValue())];
+        }
+        return this.xPath.xPathEvalSequence(value, context).map((item) => {
+            const number = typeof item === 'boolean'
+                ? Number(item)
+                : new StringValue(this.itemToString(item)).numberValue();
+            return Math.round(number);
+        });
+    }
+
+    /**
+     * Gives the context to count nodes in: its node is the one that `xsl:number` numbers,
+     * which is the one in `select`, or the current one (XSLT 2.0 section 12.2).
+     */
+    private selectNumberedNode(context: ExprContext, template: XNode): ExprContext {
+        const select = this.isXslt10(context) ? null : xmlGetAttribute(template, 'select');
+        if (!select) {
+            if (context.nodeList[context.position] instanceof ItemNode) {
+                throw new XPathDynamicError(
+                    'XTTE0990',
+                    `<${template.nodeName}> without value or select needs a node, but the current item is not a node.`
+                );
+            }
+            return context;
+        }
+
+        const items = this.xPath.xPathEvalSequence(select, context);
+        if (items.length !== 1 || !(items[0] instanceof XNode)) {
+            throw new XPathDynamicError('XTTE1000', `<${template.nodeName}>: "${select}" must give a single node.`);
+        }
+        return context.clone(items, 0);
     }
 
     /**
@@ -4950,13 +5049,16 @@ export class Xslt {
     }
 
     private rejectContent(template: XNode, message: string): void {
-        const hasContent = template.childNodes.some(
+        if (this.hasContent(template)) {
+            throw new Error(message);
+        }
+    }
+
+    private hasContent(template: XNode): boolean {
+        return template.childNodes.some(
             (child) => child.nodeType === DOM_ELEMENT_NODE ||
                 (this.isTextNode(child) && /[^\t\n\r ]/.test(child.nodeValue))
         );
-        if (hasContent) {
-            throw new Error(message);
-        }
     }
 
     /**

@@ -601,6 +601,9 @@ After version 6.2.0:
   - If the stylesheet has a default namespace, as in `<xsl:stylesheet xmlns="...">`, literal elements without a prefix are in it. To find them, declare a prefix for that namespace, or use `xpath-default-namespace`.
 - `<xsl:element>` uses its `namespace` attribute, and declares the namespace of its prefix, or the default namespace of the stylesheet. Before, it did neither.
 - In `<xsl:attribute>`, `namespace` is an attribute value template, and also works if the name has no prefix: the attribute gets one, such as `ns0`. Before, it was ignored in that case. A prefix that the element uses for another namespace is replaced.
+- In XSLT 2.0 and later, `<xsl:number>` supports `select` and `ordinal`, and `value` can have several numbers: `<xsl:number value="1, 2" format="1.1"/>` writes `1.2`. Before, only the first one was used. An empty `value` writes nothing, not `NaN`. Without `value` and `select`, it is an error if the current item is not a node.
+- In `<xsl:number>`, the formats `w`, `W` and `Ww` write numbers in words, in English. Before, they wrote digits.
+- `<xsl:document>` is supported in XSLT 2.0 and later, so its `<xsl:fallback>` no longer runs.
 - In XPath, `document-node()` also matches the tree of a variable, as in `$tree/self::document-node()`, and `document-node(element(name))` needs exactly one element at the top of the document. A failed `treat as` has the error code `err:XPDY0050`.
 - The `protected` methods of `Xslt` that process instructions, such as `xsltChildNodes()`, are no longer `async`: most of them are generators. This only matters for classes that extend `Xslt`. In them, write `*xsltIf(...)` instead of `async xsltIf(...)`, and `yield` instead of `await`. `xsltProcess()` and `xsltProcessToDocument()` still return promises.
 - In `<xsl:iterate>`, `position()` and `last()` are the position of the item and the number of items. Before, both were always 1.

@@ -315,6 +315,41 @@ Create a namespace node in the output.
 
 ---
 
+### xsl:document ✅
+
+Creates a document, which a function, a template or a variable with `as` can give. Inside an element, only its content is written.
+
+```xml
+<xsl:variable name="pages" as="document-node()*">
+  <xsl:for-each select="page">
+    <xsl:document><html><xsl:copy-of select="body"/></html></xsl:document>
+  </xsl:for-each>
+</xsl:variable>
+```
+
+---
+
+### xsl:key and xsl:number ✅
+
+In XSLT 2.0, `xsl:key` can have content instead of `use`. Each item that it gives is a value of the key:
+
+```xml
+<xsl:key name="by-size" match="item">
+  <xsl:choose>
+    <xsl:when test="@width > 100">large</xsl:when>
+    <xsl:otherwise>small</xsl:otherwise>
+  </xsl:choose>
+</xsl:key>
+```
+
+`xsl:number` has these additions:
+
+- `select` numbers another node than the current one: `<xsl:number select="ancestor::chapter[1]"/>`
+- `value` can have several numbers: `<xsl:number value="2, 1" format="1.a"/>` writes `2.a`
+- `ordinal="yes"` writes `1st`, and the formats `w`, `W` and `Ww` write words, such as `one`, `ONE` and `One`. Together, they write `first`. Both are only available in English
+
+---
+
 ### xsl:next-match ✅
 
 Applies to the current node the template that would have been chosen if the current one didn't exist: the next one by import precedence, by priority, and by position in the stylesheet. If there is none, the built-in template is used.
