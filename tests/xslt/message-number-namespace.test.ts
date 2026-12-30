@@ -1188,3 +1188,60 @@ describe('Modes and Multiple Template Sets', () => {
         assert.equal(outXmlString, '<result>AB</result>');
     });
 });
+
+describe('xsl:number in XSLT 2.0', () => {
+    const run = (content: string, version = '2.0') => {
+        const xmlParser = new XmlParser();
+        return new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r><i/><i/><s><i/></s></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/>` +
+                    `<xsl:template match="/">${content}</xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+    const format = (values: number[], attributes: string) =>
+        run(values.map((value) => `<xsl:number value="${value}" ${attributes}/>`).join('<xsl:text> </xsl:text>'));
+
+    it('numbers the node in select', async () => {
+        assert.equal(await run('<xsl:number select="/r/i[2]"/>'), '2');
+        assert.equal(await run('<xsl:number select="/r/s/i" level="any"/>'), '3');
+        assert.equal(await run('<xsl:number select="/r/s/i" level="multiple" count="r|s|i" format="1.1.a"/>'), '1.3.a');
+        await assert.rejects(run('<xsl:number select="/r/i"/>'), /XTTE1000/);
+        await assert.rejects(run('<xsl:number select="1"/>'), /XTTE1000/);
+        await assert.rejects(run('<xsl:number select="/r" value="1"/>'), /XTSE0975/);
+    });
+
+    it('needs a node, without value and select', async () => {
+        await assert.rejects(run('<xsl:for-each select="1 to 2"><xsl:number/></xsl:for-each>'), /XTTE0990/);
+    });
+
+    it('formats all the numbers in value', async () => {
+        assert.equal(await run('<xsl:number value="1, 2, 3.4" format="1.a"/>'), '1.b.c');
+        assert.equal(await run('[<xsl:number value="()"/>]'), '[]');
+        assert.equal(await run('<xsl:number value="1, 2" format="1.a"/>'.replace('1, 2', '1'), '1.0'), '1');
+    });
+
+    it('writes ordinals', async () => {
+        const values = [1, 2, 3, 4, 11, 12, 13, 21, 111, 1002];
+        assert.equal(await format(values, 'ordinal="yes"'), '1st 2nd 3rd 4th 11th 12th 13th 21st 111th 1002nd');
+        assert.equal(await format([1001], 'ordinal="yes" grouping-separator="," grouping-size="3"'), '1,001st');
+        assert.equal(await format([1, 2], 'ordinal=""'), '1 2');
+        assert.equal(await format([2], 'ordinal="yes" lang="pt"'), '2');
+    });
+
+    it('writes words', async () => {
+        assert.equal(await format([0, 1, 21, 342], 'format="w,"'), 'zero, one, twenty-one, three hundred forty-two,');
+        assert.equal(await format([21], 'format="W"'), 'TWENTY-ONE');
+        assert.equal(await format([21], 'format="Ww"'), 'Twenty-One');
+        assert.equal(
+            await format([1, 2, 3, 5, 8, 9, 12, 20, 21, 100], 'format="w" ordinal="yes"'),
+            'first second third fifth eighth ninth twelfth twentieth twenty-first one hundredth'
+        );
+        assert.equal(await format([2], 'format="w" lang="pt"'), '2');
+    });
+
+    it('ignores select and ordinal in XSLT 1.0', async () => {
+        assert.equal(await run('<xsl:for-each select="r/i[2]"><xsl:number select="/r" ordinal="yes"/></xsl:for-each>', '1.0'), '2');
+    });
+});

@@ -262,6 +262,7 @@ The `xsl:number` element supports comprehensive number formatting:
 | `A` | Uppercase alphabetic | A, B, C, ..., Z, AA, AB |
 | `i` | Lowercase roman | i, ii, iii, iv, v, ... |
 | `I` | Uppercase roman | I, II, III, IV, V, ... |
+| `w`, `W`, `Ww` | Words, in English | one, ONE, One |
 
 ### Level Attribute
 

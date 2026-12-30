@@ -128,3 +128,36 @@ describe('xsl:key', () => {
         assert.equal(await new Xslt().xsltProcess(xml, xslt), '1,2');
     });
 });
+
+describe('xsl:key with content (XSLT 2.0)', () => {
+    const count = (key: string, value: string, version = '2.0') => {
+        const xmlParser = new XmlParser();
+        return new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r><i a="x y">1</i><i a="y">2</i></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">${key}` +
+                    `<xsl:template match="/"><o><xsl:value-of select="count(key('k', '${value}'))"/></o></xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+
+    it.each([
+        ['<xsl:value-of select="@a"/>', 'x y', 1],
+        ['<xsl:sequence select="tokenize(@a, \' \')"/>', 'y', 2],
+        ['<xsl:sequence select="@a, text()"/>', '2', 1],
+        [
+            '<xsl:variable name="n" select="number(.)"/><xsl:choose><xsl:when test="$n > 1">big</xsl:when>' +
+                '<xsl:otherwise>small</xsl:otherwise></xsl:choose>',
+            'big',
+            1
+        ]
+    ])('%s has the value "%s" for %d node(s)', async (content, value, expected) => {
+        assert.equal(await count(`<xsl:key name="k" match="i">${content}</xsl:key>`, value), `<o>${expected}</o>`);
+    });
+
+    it('needs either use or content', async () => {
+        await assert.rejects(count('<xsl:key name="k" match="i" use="@a">x</xsl:key>', 'x'), /XTSE1205/);
+        await assert.rejects(count('<xsl:key name="k" match="i"/>', 'x'), /missing required parameters: use/);
+        await assert.rejects(count('<xsl:key name="k" match="i">x</xsl:key>', 'x', '1.0'), /missing required parameters: use/);
+    });
+});
