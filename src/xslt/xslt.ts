@@ -570,9 +570,15 @@ export class Xslt {
                     yield this.xsltComment(context, template, output);
                     break;
                 case 'copy':
+                    node = context.nodeList[context.position];
+                    if (node.nodeType === DOM_DOCUMENT_NODE || node.nodeType === DOM_DOCUMENT_FRAGMENT_NODE) {
+                        // The result has its own root node, so only the content is used (XSLT 1.0 section 7.5).
+                        yield this.xsltChildNodes(context, template, output);
+                        break;
+                    }
                     node = this.xsltCopy(
                         output || this.outputDocument,
-                        context.nodeList[context.position],
+                        node,
                         this.isYes(xmlGetAttribute(template, 'copy-namespaces') ?? 'yes')
                     );
                     if (node) {
