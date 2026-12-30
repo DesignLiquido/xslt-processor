@@ -26,9 +26,12 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### Incomplete instructions
 
 - [ ] `xsl:copy` and `xsl:copy-of` only copy the namespaces declared on the copied elements, not those declared on their ancestors, unless the name of an element or an attribute uses them.
+- [ ] The elements and attributes that a stylesheet creates have no namespace in XPath, only its declaration. In `<xsl:variable name="v"><p:e/></xsl:variable>`, `$v/p:e` finds nothing, `$v/e` finds the element, and `namespace-uri($v/*)` is empty.
+- [ ] `xsl:element` ignores `namespace`, and doesn't declare the namespace of the prefix in `name`.
+- [ ] `xsl:document` is not supported.
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).
-- [ ] `as` is ignored in `xsl:template`. Elsewhere, it accepts values that the standard rejects: a string or a number is converted to any atomic type, not only values from nodes, and the types of the keys and members of maps and arrays are not checked.
+- [ ] `as` accepts values that the standard rejects: a string or a number is converted to any atomic type, not only values from nodes, and the types of the keys and members of maps and arrays are not checked.
 - [ ] `xsl:function`: the context item of the caller is visible inside, which the standard doesn't allow.
 - [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
 - [ ] `use-when` is ignored.

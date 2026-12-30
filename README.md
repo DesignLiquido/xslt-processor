@@ -591,9 +591,10 @@ After version 6.2.0:
 - `<xsl:function>` runs all the instructions in it, and gives all their results. Before, it only gave the first `<xsl:sequence>` or `<xsl:value-of>` with `select`, and ignored the others.
   - `<xsl:value-of>` in a function gives a text node, as the standard requires, not a string. To get a string, declare it: `<xsl:function name="f:name" as="xs:string">`. Nodes are converted to the atomic type in `as`.
   - A function that writes nothing gives an empty sequence, not an empty string.
-- `as` works in `<xsl:variable>`, `<xsl:param>` and `<xsl:with-param>`, and checks the values in `<xsl:function>`. Before, it was mostly ignored. In version 1.0 stylesheets, it still is.
+- `as` works in `<xsl:variable>`, `<xsl:param>`, `<xsl:with-param>` and `<xsl:template>`, and checks the values in `<xsl:function>`. Before, it was mostly ignored. In version 1.0 stylesheets, it still is.
   - With `as`, content gives a sequence, not a document: with `<xsl:variable name="v" as="element()*"><a/><b/></xsl:variable>`, write `$v`, not `$v/*`.
   - Values are converted to atomic types. A value that can't be converted, or with the wrong number of items, is an error, such as `XTTE0570`.
+  - A template with an atomic type, such as `as="xs:string"`, gives atomic values, not text nodes. Two that are written one after the other are separated by a space, as those of `<xsl:sequence>` are.
   - Without `select` or content, the value is an empty sequence, not an empty string. If the type doesn't allow it, as in `<xsl:param name="p" as="xs:string"/>`, the parameter is required.
 - In XPath, `document-node()` also matches the tree of a variable, as in `$tree/self::document-node()`, and `document-node(element(name))` needs exactly one element at the top of the document. A failed `treat as` has the error code `err:XPDY0050`.
 - The `protected` methods of `Xslt` that process instructions, such as `xsltChildNodes()`, are no longer `async`: most of them are generators. This only matters for classes that extend `Xslt`. In them, write `*xsltIf(...)` instead of `async xsltIf(...)`, and `yield` instead of `await`. `xsltProcess()` and `xsltProcessToDocument()` still return promises.

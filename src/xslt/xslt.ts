@@ -1061,10 +1061,40 @@ export class Xslt {
         }
 
         try {
-            yield this.xsltChildNodes(context, template, output);
+            yield this.executeTemplateBody(context, template, output);
         } finally {
             this.currentTemplateStack.pop();
             this.currentOverrideContext = previousOverrideContext;
+        }
+    }
+
+    /**
+     * Executes the content of a template. If it has `as`, the result is converted to that type
+     * before it is written (XSLT 2.0 section 6.1).
+     * @param context The context to execute the template in.
+     * @param template The `xsl:template` element.
+     * @param output The output node.
+     */
+    private *executeTemplateBody(context: ExprContext, template: XNode, output?: XNode): Task {
+        if (!this.hasDeclaredType(template, context)) {
+            yield this.xsltChildNodes(context, template, output);
+            return;
+        }
+
+        const destination = output || this.outputDocument;
+        const fragment = this.createOutputFragment(destination);
+        this.sequenceFragments.add(fragment);
+        yield this.xsltChildNodes(context, template, fragment);
+
+        const items = this.getItems(fragment);
+        const converted = this.convertToDeclaredType(items, template, context, 'XTTE0505');
+        if (converted.length === items.length && converted.every((item, index) => item === items[index])) {
+            // The items only had to be checked
+            this.moveNodes(fragment, destination, () => true);
+            return;
+        }
+        for (const item of converted) {
+            this.writeItem(destination, this.xPath.createItemNode(item));
         }
     }
 
@@ -1163,6 +1193,7 @@ export class Xslt {
                     const explicitNs = xmlGetAttribute(template, 'namespace');
                     const nsUri = explicitNs || this.resolveNamespaceUriForPrefix(template, prefix);
                     if (nsUri) {
+                        this.setItemNamespace(output, name, nsUri);
                         const nsAttr = `xmlns:${prefix}`;
                         if (!this.isNamespaceDeclaredOnAncestor(output, nsAttr, nsUri)) {
                             domSetAttribute(output, nsAttr, nsUri);
@@ -1201,7 +1232,7 @@ export class Xslt {
 
         // If found in accepted components (possibly overridden), use it
         if (foundTemplate) {
-            yield this.xsltChildNodes(paramContext, foundTemplate, output);
+            yield this.executeTemplateBody(paramContext, foundTemplate, output);
             return;
         }
 
@@ -1221,7 +1252,7 @@ export class Xslt {
         }
 
         if (bestTemplate) {
-            yield this.xsltChildNodes(paramContext, bestTemplate, output);
+            yield this.executeTemplateBody(paramContext, bestTemplate, output);
             return;
         }
 
@@ -1235,7 +1266,7 @@ export class Xslt {
                 this.isXsltElement(childNode, 'template') &&
                 domGetAttributeValue(childNode, 'name') === name
             ) {
-                yield this.xsltChildNodes(paramContext, childNode, output);
+                yield this.executeTemplateBody(paramContext, childNode, output);
                 break;
             }
         }
@@ -1327,6 +1358,7 @@ export class Xslt {
             // If the attribute has a namespace prefix, ensure xmlns declaration exists
             if (source.prefix && source.namespaceUri && source.prefix !== 'xml' &&
                 source.prefix !== 'xmlns' && !source.nodeName.startsWith('xmlns')) {
+                this.setItemNamespace(destination, source.nodeName, source.namespaceUri);
                 const nsAttr = `xmlns:${source.prefix}`;
                 if (!this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.namespaceUri)) {
                     domSetAttribute(destination, nsAttr, source.namespaceUri);
@@ -2323,10 +2355,21 @@ export class Xslt {
 
     /** The items written to a document or a fragment: nodes, and others such as numbers and maps. */
     private getItems(fragment: XNode): any[] {
-        return fragment.childNodes.map((node) => {
-            const item = this.writtenItems.get(node);
-            return item ? item.item : node;
-        });
+        return fragment.childNodes
+            // The namespace of an attribute is declared next to it, but this is not an item
+            .filter((node) => node.nodeType !== DOM_ATTRIBUTE_NODE || !isNamespaceDeclaration(node))
+            .map((node) => {
+                const item = this.writtenItems.get(node);
+                return item ? item.item : node;
+            });
+    }
+
+    /** Sets the namespace of an attribute in a sequence, which has no element with the declaration. */
+    private setItemNamespace(destination: XNode, name: string, namespaceUri: string): void {
+        if (this.sequenceFragments.has(destination)) {
+            const isAttribute = (node: XNode) => node.nodeType === DOM_ATTRIBUTE_NODE && node.nodeName === name;
+            destination.childNodes.find(isAttribute).namespaceUri = namespaceUri;
+        }
     }
 
     /** Gives the items written to a fragment that is no longer needed. The nodes have no parent. */
@@ -2372,11 +2415,14 @@ export class Xslt {
     private moveNodes(fragment: XNode, destination: XNode, filter: (node: XNode) => boolean): void {
         for (const node of fragment.childNodes.filter(filter)) {
             const item = this.writtenItems.get(node);
-            if (item) {
-                this.writeItem(destination, item);
+            if (item?.item instanceof XNode && !this.sequenceFragments.has(destination)) {
+                this.xsltCopyOf(destination, item.item);
             } else if (node.nodeType === DOM_ATTRIBUTE_NODE) {
                 this.xsltCopy(destination, node);
             } else {
+                if (item) {
+                    node.nodeValue = this.getItemSeparator(destination) + item.nodeValue;
+                }
                 node.siblingPosition = destination.childNodes.length;
                 domAppendChild(destination, node);
             }
@@ -3384,7 +3430,7 @@ export class Xslt {
             switch (originalComponent.type) {
                 case 'template':
                     // Execute the original template's children
-                    yield this.xsltChildNodes(context, originalNode, output);
+                    yield this.executeTemplateBody(context, originalNode, output);
                     break;
 
                 case 'function':
@@ -4363,7 +4409,7 @@ export class Xslt {
             }
 
             const templateContext = context.clone(nodes, 0);
-            yield this.xsltChildNodes(templateContext, template, output);
+            yield this.executeTemplateBody(templateContext, template, output);
         }
     }
 
@@ -4966,7 +5012,13 @@ export class Xslt {
         }
 
         for (const item of this.xPath.xPathEvalItems(select, context)) {
-            if (isCopy) {
+            const isDocument = item.nodeType === DOM_DOCUMENT_NODE || item.nodeType === DOM_DOCUMENT_FRAGMENT_NODE;
+            if (isCopy && isDocument && this.sequenceFragments.has(destination)) {
+                // A sequence can have a document, not only its children
+                const copy = domCreateDocumentFragment(this.outputDocument);
+                this.xsltCopyOf(copy, item, copyNamespaces);
+                this.writeSequenceItem(destination, copy);
+            } else if (isCopy) {
                 this.xsltCopyOf(destination, item, copyNamespaces);
             } else {
                 this.writeSequenceItem(destination, item, copyNamespaces);
@@ -4991,9 +5043,13 @@ export class Xslt {
      * different instructions, are separated by a space (XSLT 2.0 section 5.7.1).
      */
     private writeItem(destination: XNode, item: ItemNode): void {
+        const text = this.getItemSeparator(destination) + item.nodeValue;
+        this.writtenItems.set(this.appendText(text, destination), item);
+    }
+
+    private getItemSeparator(destination: XNode): string {
         const previous = destination.childNodes[destination.childNodes.length - 1];
-        const separator = previous && this.writtenItems.has(previous) ? ' ' : '';
-        this.writtenItems.set(this.appendText(separator + item.nodeValue, destination), item);
+        return previous && this.writtenItems.has(previous) ? ' ' : '';
     }
 
     /**
@@ -5243,10 +5299,11 @@ export class Xslt {
                 return this.xPath.xPathEvalSequence(`$value cast as ${atomicType}`, typeContext)[0];
             },
             createError: (reason) => {
-                const name = xmlGetAttribute(element, 'name');
+                const attribute = xmlGetAttribute(element, 'name') ? 'name' : 'match';
+                const subject = this.isXsltElement(element, 'template') ? 'result' : 'value';
                 return new XPathDynamicError(
                     errorCode,
-                    `The value of <${element.nodeName} name="${name}"> must be of type ${type.trim()}, but ${reason}.`
+                    `The ${subject} of <${element.nodeName} ${attribute}="${xmlGetAttribute(element, attribute)}"> must be of type ${type.trim()}, but ${reason}.`
                 );
             }
         });
