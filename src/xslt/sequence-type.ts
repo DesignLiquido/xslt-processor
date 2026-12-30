@@ -194,20 +194,7 @@ function matchesItemType(item: any, test: string, argument: string, context?: Ex
 
     // The type annotation, as in `element(e, xs:integer)`, needs a schema
     const name = argument.split(',')[0].trim();
-    return matchesNamePattern(withNamespace(item, context), `${test === 'attribute' ? '@' : ''}${name}`, context) === true;
-}
-
-/**
- * Gives an element with its namespace. The ones that the stylesheet creates only have the
- * declaration, or a prefix of the stylesheet.
- */
-function withNamespace(node: XNode, context: ExprContext): XNode {
-    if (node.namespaceUri || node.nodeType !== DOM_ELEMENT_NODE) {
-        return node;
-    }
-    const declaration = node.getNamespaceNodes().find(({ nodeName }) => nodeName === (node.prefix ?? ''));
-    const namespaceUri = declaration?.nodeValue ?? (node.prefix && getNamespacesInScope(context)[node.prefix]);
-    return namespaceUri ? Object.create(node, { namespaceUri: { value: namespaceUri } }) : node;
+    return matchesNamePattern(item, `${test === 'attribute' ? '@' : ''}${name}`, context) === true;
 }
 
 function describeItem(item: any): string {

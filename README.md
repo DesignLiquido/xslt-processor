@@ -596,6 +596,11 @@ After version 6.2.0:
   - Values are converted to atomic types. A value that can't be converted, or with the wrong number of items, is an error, such as `XTTE0570`.
   - A template with an atomic type, such as `as="xs:string"`, gives atomic values, not text nodes. Two that are written one after the other are separated by a space, as those of `<xsl:sequence>` are.
   - Without `select` or content, the value is an empty sequence, not an empty string. If the type doesn't allow it, as in `<xsl:param name="p" as="xs:string"/>`, the parameter is required.
+- The elements and attributes that a stylesheet creates or copies have their namespace in XPath expressions and match patterns, as the standard requires. Before, they had none. This matters for variables without `select`, such as `<xsl:variable name="v"><p:item/></xsl:variable>`:
+  - `$v/p:item` finds the element, and `$v/item` no longer does.
+  - If the stylesheet has a default namespace, as in `<xsl:stylesheet xmlns="...">`, literal elements without a prefix are in it. To find them, declare a prefix for that namespace, or use `xpath-default-namespace`.
+- `<xsl:element>` uses its `namespace` attribute, and declares the namespace of its prefix, or the default namespace of the stylesheet. Before, it did neither.
+- In `<xsl:attribute>`, `namespace` is an attribute value template, and also works if the name has no prefix: the attribute gets one, such as `ns0`. Before, it was ignored in that case. A prefix that the element uses for another namespace is replaced.
 - In XPath, `document-node()` also matches the tree of a variable, as in `$tree/self::document-node()`, and `document-node(element(name))` needs exactly one element at the top of the document. A failed `treat as` has the error code `err:XPDY0050`.
 - The `protected` methods of `Xslt` that process instructions, such as `xsltChildNodes()`, are no longer `async`: most of them are generators. This only matters for classes that extend `Xslt`. In them, write `*xsltIf(...)` instead of `async xsltIf(...)`, and `yield` instead of `await`. `xsltProcess()` and `xsltProcessToDocument()` still return promises.
 - In `<xsl:iterate>`, `position()` and `last()` are the position of the item and the number of items. Before, both were always 1.

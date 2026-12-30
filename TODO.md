@@ -26,8 +26,9 @@ Please remove an item in the same PR that implements it. What was added in each 
 ### Incomplete instructions
 
 - [ ] `xsl:copy` and `xsl:copy-of` only copy the namespaces declared on the copied elements, not those declared on their ancestors, unless the name of an element or an attribute uses them.
-- [ ] The elements and attributes that a stylesheet creates have no namespace in XPath, only its declaration. In `<xsl:variable name="v"><p:e/></xsl:variable>`, `$v/p:e` finds nothing, `$v/e` finds the element, and `namespace-uri($v/*)` is empty.
-- [ ] `xsl:element` ignores `namespace`, and doesn't declare the namespace of the prefix in `name`.
+- [ ] An element in no namespace that is written inside one with a default namespace needs `xmlns=""`, which is not added. With `<a xmlns="urn:x"><xsl:copy-of select="b"/></a>`, `b` ends up in `urn:x` when the output is parsed.
+- [ ] `xsl:element` and `xsl:attribute` only give a warning for a prefix that is not declared, not the errors `XTDE0830` and `XTDE0860`.
+- [ ] `xsl:namespace-alias` doesn't change the prefixes of attributes.
 - [ ] `xsl:document` is not supported.
 - [ ] `xsl:key`: a sequence constructor instead of `use`.
 - [ ] `xsl:number`: `select`, `ordinal`, and formats in words (`w`, `W`, `Ww`).

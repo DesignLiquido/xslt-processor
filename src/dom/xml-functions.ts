@@ -310,7 +310,7 @@ function xmlIsCdataSectionElement(element: XNode, options: XmlOutputOptions): bo
     if (candidates.length === 0) {
         return false;
     }
-    // The elements of the output are created without `namespaceUri`, but with declarations.
+    // Programs can create elements without `namespaceUri`, but with declarations.
     const namespaceNode = element.getNamespaceNodes().find((n) => n.nodeName === (element.prefix || ''));
     return candidates.some((name) => name.namespaceUri === (namespaceNode?.nodeValue ?? ''));
 }
