@@ -188,7 +188,7 @@ Group items and process each group. The most powerful grouping mechanism in any 
 
 ### The `as` attribute ✅
 
-Declares the type of `xsl:variable`, `xsl:param`, `xsl:with-param` and the result of `xsl:function`.
+Declares the type of `xsl:variable`, `xsl:param`, `xsl:with-param`, and the result of `xsl:function` and `xsl:template`.
 
 ```xml
 <xsl:variable name="total" as="xs:integer" select="@quantity"/>
@@ -203,6 +203,7 @@ Declares the type of `xsl:variable`, `xsl:param`, `xsl:with-param` and the resul
 - `?`, `*` and `+` after the type allow another number of items than one
 - With `as`, content gives a sequence of items. Without it, it gives a document: `$rows/row`
 - A parameter without a default value is an empty sequence. If its type doesn't allow it, the parameter is required
+- In `xsl:template`, a result of another type is the error `XTTE0505`: with `<xsl:template match="row" as="element(tr)">`, the template must give exactly one `tr`
 
 ---
 

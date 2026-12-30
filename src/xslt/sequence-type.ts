@@ -128,19 +128,21 @@ function convertToAtomicType(items: any[], type: string, conversion: TypeConvers
 
 /** Gives the atomic values of a sequence: strings for nodes, and the values in arrays. */
 function atomize(items: any[], conversion: TypeConversion): any[] {
-    return items.reduce((values: any[], item) => {
+    const values: any[] = [];
+    for (const item of items) {
         if (item instanceof XNode) {
-            return [...values, xmlValue(item)];
-        }
-        if (Array.isArray(item) || item?.__isArray) {
-            return [...values, ...atomize(Array.isArray(item) ? item : item.members, conversion)];
-        }
-        if (item?.__isMap || item?.__isFunctionItem) {
+            values.push(xmlValue(item));
+        } else if (Array.isArray(item) || item?.__isArray) {
+            for (const value of atomize(Array.isArray(item) ? item : item.members, conversion)) {
+                values.push(value);
+            }
+        } else if (item?.__isMap || item?.__isFunctionItem) {
             throw conversion.createError(`it has a ${item.__isMap ? 'map' : 'function'}`);
+        } else {
+            values.push(item);
         }
-        values.push(item);
-        return values;
-    }, []);
+    }
+    return values;
 }
 
 function checkItemType(items: any[], type: string, conversion: TypeConversion): any[] {
@@ -192,7 +194,20 @@ function matchesItemType(item: any, test: string, argument: string, context?: Ex
 
     // The type annotation, as in `element(e, xs:integer)`, needs a schema
     const name = argument.split(',')[0].trim();
-    return matchesNamePattern(item, `${test === 'attribute' ? '@' : ''}${name}`, context) === true;
+    return matchesNamePattern(withNamespace(item, context), `${test === 'attribute' ? '@' : ''}${name}`, context) === true;
+}
+
+/**
+ * Gives an element with its namespace. The ones that the stylesheet creates only have the
+ * declaration, or a prefix of the stylesheet.
+ */
+function withNamespace(node: XNode, context: ExprContext): XNode {
+    if (node.namespaceUri || node.nodeType !== DOM_ELEMENT_NODE) {
+        return node;
+    }
+    const declaration = node.getNamespaceNodes().find(({ nodeName }) => nodeName === (node.prefix ?? ''));
+    const namespaceUri = declaration?.nodeValue ?? (node.prefix && getNamespacesInScope(context)[node.prefix]);
+    return namespaceUri ? Object.create(node, { namespaceUri: { value: namespaceUri } }) : node;
 }
 
 function describeItem(item: any): string {
