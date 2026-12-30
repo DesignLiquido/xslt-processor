@@ -16,7 +16,6 @@ import {
     domCreateCDATASection,
     domCreateComment,
     domCreateDocumentFragment,
-    domCreateElement,
     domCreateProcessingInstruction,
     domCreateTextNode,
     domGetAttributeValue,
@@ -46,6 +45,7 @@ import {
 
 import { StringValue, NodeSetValue, NodeValue, NumberValue, BooleanValue } from '../xpath/values';
 import { getDefaultElementNamespace, matchesNamePattern } from '../xpath/namespaces';
+import { extractLocalName, XML_NAMESPACE } from '../xpath/lib/src/expressions/node-utils';
 import { getMapKeys, toJsonValue } from '../xpath/item-json';
 import { ItemNode, atomicToString, unwrapItem } from '../xpath/item-node';
 import { XsltDecimalFormatSettings, XsltOptions } from './types';
@@ -446,6 +446,8 @@ export class Xslt {
      */
     async xsltProcessToDocument(xmlDoc: XDocument, stylesheet: XDocument): Promise<XDocument> {
         const outputDocument = new XDocument();
+        // XPath finds copies of HTML elements without a prefix, as in the HTML document
+        outputDocument.contentType = xmlDoc.contentType ?? null;
         this.outputDocument = outputDocument;
         // The previous transformation of this instance may have used other values.
         this.resetOutputProperties();
@@ -1178,29 +1180,119 @@ export class Xslt {
      * @protected
      */
     protected *xsltAttribute(context: ExprContext, template: XNode, output?: XNode): Task {
-        const nameExpr = xmlGetAttribute(template, 'name');
-        const name = this.xsltAttributeValue(nameExpr, context);
-
+        const [name, namespaceUri] = this.getCreatedName(context, template);
         const value = yield this.evaluateNodeText(context, template, 'XTSE0840', xmlValueLegacyBehavior);
 
         if (output) {
-            domSetAttribute(output, name, value);
+            this.writeAttribute(output, name, value, namespaceUri);
+        }
+    }
 
-            // If the attribute name has a namespace prefix, ensure xmlns declaration exists
-            if (name.includes(':')) {
-                const prefix = name.split(':')[0];
-                if (prefix !== 'xmlns') {
-                    const explicitNs = xmlGetAttribute(template, 'namespace');
-                    const nsUri = explicitNs || this.resolveNamespaceUriForPrefix(template, prefix);
-                    if (nsUri) {
-                        this.setItemNamespace(output, name, nsUri);
-                        const nsAttr = `xmlns:${prefix}`;
-                        if (!this.isNamespaceDeclaredOnAncestor(output, nsAttr, nsUri)) {
-                            domSetAttribute(output, nsAttr, nsUri);
-                        }
-                    }
-                }
-            }
+    /**
+     * Gives the name and the namespace of the node that `xsl:element` or `xsl:attribute` creates.
+     * Without a `namespace` attribute, the prefix is one of the stylesheet, and an element
+     * without a prefix is in the default namespace (XSLT 2.0 sections 11.2 and 11.3).
+     * @param context The expression context.
+     * @param template The instruction.
+     */
+    private getCreatedName(context: ExprContext, template: XNode): [string, string | null] {
+        const name = this.xsltAttributeValue(xmlGetAttribute(template, 'name'), context);
+        const prefix = name.includes(':') ? name.split(':')[0] : null;
+        if (prefix === 'xmlns' || name === 'xmlns') {
+            return [name, null];
+        }
+
+        const isElement = this.isXsltElement(template, 'element');
+        const namespace = xmlGetAttribute(template, 'namespace');
+        if (namespace !== null && namespace !== undefined) {
+            const uri = this.xsltAttributeValue(namespace, context);
+            return uri ? [name, uri] : [extractLocalName(name), null];
+        }
+        if (prefix === 'xml') {
+            return [name, XML_NAMESPACE];
+        }
+
+        const uri = prefix || isElement ? this.resolveNamespaceUriForPrefix(template, prefix) : null;
+        if (prefix && !uri) {
+            this.warningsCallback(`<${template.nodeName}>: the prefix of "${name}" is not declared.`);
+        }
+        return [name, uri || null];
+    }
+
+    /**
+     * Writes an attribute, which replaces the one with the same name, and declares its
+     * namespace if needed.
+     * @param output The element, or a fragment.
+     * @param name The name, with a prefix or not.
+     * @param value The value.
+     * @param namespaceUri The namespace, if any.
+     */
+    private writeAttribute(output: XNode, name: string, value: string, namespaceUri: string | null): void {
+        const isXml = namespaceUri === XML_NAMESPACE;
+        const isInNamespace = !!namespaceUri && !isXml;
+        if (isInNamespace && output.nodeType === DOM_ELEMENT_NODE) {
+            name = `${this.choosePrefix(output, name, namespaceUri)}:${extractLocalName(name)}`;
+        }
+
+        const localName = extractLocalName(name);
+        const previous = output.childNodes.find(
+            (node) => node.nodeType === DOM_ATTRIBUTE_NODE &&
+                node.localName === localName &&
+                (node.namespaceUri || null) === namespaceUri &&
+                !isNamespaceDeclaration(node)
+        );
+        if (previous && namespaceUri) {
+            previous.nodeValue = `${value}`;
+            return;
+        }
+
+        domSetAttribute(output, name, value);
+        if (namespaceUri) {
+            output.childNodes.find(
+                (node) => node.nodeType === DOM_ATTRIBUTE_NODE && node.nodeName === name
+            ).namespaceUri = namespaceUri;
+        }
+        // A fragment has no declarations. They are written when the attribute is moved to an element.
+        if (isInNamespace && output.nodeType === DOM_ELEMENT_NODE) {
+            this.declareNamespace(output, output, name.split(':')[0], namespaceUri);
+        }
+    }
+
+    /**
+     * Chooses the prefix of an attribute in a namespace: its own, unless the element uses it
+     * for another namespace. An attribute without one gets a prefix of the namespace, or a new one.
+     */
+    private choosePrefix(element: XNode, name: string, namespaceUri: string): string {
+        const wanted = name.includes(':') ? name.split(':')[0] : null;
+        const isUsed = element.prefix === wanted && element.namespaceUri !== namespaceUri;
+        if (wanted && !isUsed && [namespaceUri, null].includes(domGetAttributeValue(element, `xmlns:${wanted}`))) {
+            return wanted;
+        }
+
+        const namespaces = element.getNamespaceNodes();
+        const declared = namespaces.find((node) => node.nodeName && node.nodeValue === namespaceUri);
+        if (declared) {
+            return declared.nodeName;
+        }
+        const prefixes = new Set(namespaces.map((node) => node.nodeName));
+        let number = 0;
+        while (prefixes.has(`ns${number}`)) {
+            number++;
+        }
+        return `ns${number}`;
+    }
+
+    /**
+     * Declares a namespace on an element, unless it is already declared around it.
+     * @param element The element.
+     * @param around The closest node that can have the declaration: the element, or its parent.
+     * @param prefix The prefix, or null for the default namespace.
+     * @param namespaceUri The namespace.
+     */
+    private declareNamespace(element: XNode, around: XNode, prefix: string | null, namespaceUri: string): void {
+        const name = prefix ? `xmlns:${prefix}` : 'xmlns';
+        if (namespaceUri !== XML_NAMESPACE && !this.isNamespaceDeclaredOnAncestor(around, name, namespaceUri)) {
+            domSetAttribute(element, name, namespaceUri);
         }
     }
 
@@ -1311,15 +1403,10 @@ export class Xslt {
             return null;
         }
         if (source.nodeType == DOM_ELEMENT_NODE) {
-            let node = domCreateElement(this.outputDocument, source.nodeName);
+            const node = this.outputDocument.createElementNS(source.namespaceUri, source.nodeName);
             // node.transformedNodeName = source.nodeName;
-            if (source.namespaceUri !== null && source.namespaceUri !== undefined) {
-                const prefix = source.prefix || (source.nodeName.includes(':') ? source.nodeName.split(':')[0] : null);
-                const nsAttr = prefix ? `xmlns:${prefix}` : 'xmlns';
-                // Only add the namespace declaration if not already declared by an ancestor
-                if (!this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.namespaceUri)) {
-                    domSetAttribute(node, nsAttr, source.namespaceUri);
-                }
+            if (source.namespaceUri) {
+                this.declareNamespace(node, destination, source.prefix, source.namespaceUri);
             }
             for (const attribute of copyNamespaces ? source.childNodes : []) {
                 const { nodeName, nodeValue } = attribute;
@@ -1353,17 +1440,8 @@ export class Xslt {
             node.siblingPosition = destination.childNodes.length;
             domAppendChild(destination, node);
         } else if (source.nodeType == DOM_ATTRIBUTE_NODE) {
-            domSetAttribute(destination, source.nodeName, source.nodeValue);
-
-            // If the attribute has a namespace prefix, ensure xmlns declaration exists
-            if (source.prefix && source.namespaceUri && source.prefix !== 'xml' &&
-                source.prefix !== 'xmlns' && !source.nodeName.startsWith('xmlns')) {
-                this.setItemNamespace(destination, source.nodeName, source.namespaceUri);
-                const nsAttr = `xmlns:${source.prefix}`;
-                if (!this.isNamespaceDeclaredOnAncestor(destination, nsAttr, source.namespaceUri)) {
-                    domSetAttribute(destination, nsAttr, source.namespaceUri);
-                }
-            }
+            const namespaceUri = isNamespaceDeclaration(source) ? null : source.namespaceUri || null;
+            this.writeAttribute(destination, source.nodeName, source.nodeValue, namespaceUri);
         } else if (source.nodeType === DOM_NAMESPACE_NODE && destination.nodeType === DOM_ELEMENT_NODE) {
             const nsAttr = source.nodeName ? `xmlns:${source.nodeName}` : 'xmlns';
             // `xml` needs no declaration, and a default namespace would change
@@ -1662,9 +1740,12 @@ export class Xslt {
      * @param template The template.
      */
     protected *xsltElement(context: ExprContext, template: XNode, output?: XNode): Task {
-        const nameExpr = xmlGetAttribute(template, 'name');
-        const name = this.xsltAttributeValue(nameExpr, context);
-        const node = domCreateElement(this.outputDocument, name);
+        const [name, namespaceUri] = this.getCreatedName(context, template);
+        const node = this.outputDocument.createElementNS(namespaceUri, name);
+        const destination = output || this.outputDocument;
+        if (namespaceUri) {
+            this.declareNamespace(node, destination, node.prefix, namespaceUri);
+        }
 
         // Apply attribute sets first (they can be overridden by child attributes)
         const useAttributeSets = xmlGetAttribute(template, 'use-attribute-sets');
@@ -1675,9 +1756,9 @@ export class Xslt {
         // node.transformedNodeName = name;
 
         // Fix for Issue 161: Set siblingPosition to preserve document order
-        node.siblingPosition = (output || this.outputDocument).childNodes.length;
+        node.siblingPosition = destination.childNodes.length;
 
-        domAppendChild(output || this.outputDocument, node);
+        domAppendChild(destination, node);
         // The element becomes the output node of the source node.
         // context.nodeList[context.position].outputNode = node;
         const clonedContext = context.clone();
@@ -2355,21 +2436,10 @@ export class Xslt {
 
     /** The items written to a document or a fragment: nodes, and others such as numbers and maps. */
     private getItems(fragment: XNode): any[] {
-        return fragment.childNodes
-            // The namespace of an attribute is declared next to it, but this is not an item
-            .filter((node) => node.nodeType !== DOM_ATTRIBUTE_NODE || !isNamespaceDeclaration(node))
-            .map((node) => {
-                const item = this.writtenItems.get(node);
-                return item ? item.item : node;
-            });
-    }
-
-    /** Sets the namespace of an attribute in a sequence, which has no element with the declaration. */
-    private setItemNamespace(destination: XNode, name: string, namespaceUri: string): void {
-        if (this.sequenceFragments.has(destination)) {
-            const isAttribute = (node: XNode) => node.nodeType === DOM_ATTRIBUTE_NODE && node.nodeName === name;
-            destination.childNodes.find(isAttribute).namespaceUri = namespaceUri;
-        }
+        return fragment.childNodes.map((node) => {
+            const item = this.writtenItems.get(node);
+            return item ? item.item : node;
+        });
     }
 
     /** Gives the items written to a fragment that is no longer needed. The nodes have no parent. */
@@ -4271,9 +4341,10 @@ export class Xslt {
     private isNamespaceDeclaredOnAncestor(node: XNode, nsAttr: string, nsUri: string): boolean {
         let current: XNode | null = node;
         while (current) {
+            // The closest declaration hides the others
             const value = domGetAttributeValue(current, nsAttr);
-            if (value === nsUri) {
-                return true;
+            if (value !== null) {
+                return value === nsUri;
             }
             current = current.parentNode;
         }
@@ -5980,7 +6051,7 @@ export class Xslt {
                     }
                 }
 
-                newNode = domCreateElement(this.outputDocument, qualifiedName);
+                newNode = this.outputDocument.createElementNS(namespaceUri, qualifiedName);
 
                 // Set position based on current number of children in output
                 // This preserves document order for literal elements in templates
@@ -6040,16 +6111,8 @@ export class Xslt {
                     }
 
                     const value = this.xsltAttributeValue(attribute.nodeValue, elementContext);
-                    domSetAttribute(newNode, name, value);
-
-                    // If the attribute has a namespace prefix, ensure the xmlns declaration exists
-                    if (attribute.prefix && attribute.namespaceUri &&
-                        attribute.prefix !== 'xmlns' && !attribute.nodeName.startsWith('xmlns')) {
-                        const nsAttr = `xmlns:${attribute.prefix}`;
-                        if (!this.isNamespaceDeclaredOnAncestor(newNode, nsAttr, attribute.namespaceUri)) {
-                            domSetAttribute(newNode, nsAttr, attribute.namespaceUri);
-                        }
-                    }
+                    const attributeUri = isNamespaceDeclaration(attribute) ? null : attribute.namespaceUri || null;
+                    this.writeAttribute(newNode, name, value, attributeUri);
                 }
 
                 // The content comes last: an xsl:attribute in it replaces an attribute with
@@ -6473,12 +6536,7 @@ export class Xslt {
             }
 
             // Now apply the attribute itself
-            const nameExpr = xmlGetAttribute(attrNode, 'name');
-            const name = this.xsltAttributeValue(nameExpr, context);
-
-            const value = yield this.evaluateNodeText(context, attrNode, 'XTSE0840', xmlValueLegacyBehavior);
-
-            domSetAttribute(element, name, value);
+            yield this.xsltAttribute(context, attrNode, element);
         }
     }
 
