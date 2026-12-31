@@ -318,35 +318,37 @@ export class NodeConverter {
     private createCustomFunctions(exprContext: ExprContext): Record<string, (...args: any[]) => any> {
         const functions: Record<string, (...args: any[]) => any> = {};
 
-        // key() function - XSLT specific
-        // Signature: key(context, keyName, keyValue)
-        functions.key = (_context: XPathContext, keyName: any, keyValue: any) => {
-            const keyDef = exprContext.keys?.[String(keyName)];
-            if (!keyDef) {
+        // key() function (XSLT 1.0 section 12.2). The third argument is from XSLT 2.0.
+        // Signature: key(context, keyName, keyValue, top?)
+        functions.key = (context: XPathContext, keyName: any, keyValue: any, top?: any) => {
+            const key = exprContext.keys.get(this.toXPathString(keyName));
+            if (!key) {
                 return [];
             }
 
-            const lookup = (value: string): XNode[] => {
-                if (!Object.prototype.hasOwnProperty.call(keyDef, value)) {
-                    return [];
-                }
-                return keyDef[value].nodeSetValue();
-            };
-
-            // XSLT 1.0 §12.2: a node-set argument selects the union of the
-            // nodes for the string-value of each node in it, in document order.
-            if (Array.isArray(keyValue)) {
-                const found = new Set<XNode>();
-                for (const node of keyValue) {
-                    for (const match of lookup(xmlValue(node as XNode, true))) {
-                        found.add(match);
-                    }
-                }
-                const ordered = sortInDocumentOrder(Array.from(found));
-                return ordered.map((n: XNode) => this.adaptXNode(n));
+            const topNode = top === undefined ? null : this.getKeyTop(top);
+            // Without a node as context, such as in a loop over strings, the source document is used
+            const contextNode = context.node instanceof XNode && !(context.node instanceof ItemNode)
+                ? context.node
+                : exprContext.root;
+            const root = this.rootOf(topNode ?? contextNode);
+            if (!root) {
+                return [];
             }
 
-            return lookup(String(keyValue)).map((n: XNode) => this.adaptXNode(n));
+            // Several values select the union of the nodes of each one, in document order.
+            const index = key.getIndex(root, exprContext);
+            const values = Array.isArray(keyValue) ? keyValue : [keyValue];
+            const found = new Set<XNode>();
+            for (const value of values) {
+                index.get(this.toXPathString(value))?.forEach((node) => found.add(node));
+            }
+
+            let nodes = Array.from(found);
+            if (topNode && topNode !== root) {
+                nodes = nodes.filter((node) => this.isInSubtree(node, topNode));
+            }
+            return (values.length > 1 ? sortInDocumentOrder(nodes) : nodes).map((n: XNode) => this.adaptXNode(n));
         };
 
         // id() function (XPath 1.0 section 4.1). The second argument is from XPath 2.0.
@@ -870,6 +872,24 @@ export class NodeConverter {
         }
         const namespace = getNamespacesInScope(exprContext)[prefix];
         return namespace ? [namespace.trim(), localName] : null;
+    }
+
+    /** Gives the third argument of `key()`, which must be one node. */
+    private getKeyTop(top: any): XNode {
+        const items = Array.isArray(top) ? top : [top];
+        if (items.length !== 1 || !(items[0] instanceof XNode)) {
+            throw new XPathDynamicError('XPTY0004', 'The third argument of key() must be one node.');
+        }
+        return items[0];
+    }
+
+    /** Whether a node is another one, or is inside it. */
+    private isInSubtree(node: XNode, top: XNode): boolean {
+        let current: XNode | null = node;
+        while (current && current !== top) {
+            current = current.parentNode;
+        }
+        return current === top;
     }
 
     /** The root of the tree of a node: a document, or a result tree fragment. */

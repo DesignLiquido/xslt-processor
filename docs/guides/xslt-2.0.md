@@ -342,6 +342,13 @@ In XSLT 2.0, `xsl:key` can have content instead of `use`. Each item that it give
 </xsl:key>
 ```
 
+The third argument of `key()` is the node where it looks: another document, or an element, to find only the nodes inside it. Without it, `key()` looks in the document of the context node.
+
+```xml
+<xsl:value-of select="key('by-id', @ref, document('products.xml'))/name"/>
+<xsl:value-of select="count(key('by-size', 'large', ancestor::section[1]))"/>
+```
+
 `xsl:number` has these additions:
 
 - `select` numbers another node than the current one: `<xsl:number select="ancestor::chapter[1]"/>`
