@@ -125,6 +125,11 @@ function findStrippedNodes(
     }
 }
 
+/** Copies a document. */
+export function copyDocument(document: XDocument): XDocument {
+    return copyWithout(document, new Set(), null) as XDocument;
+}
+
 /** Copies a node, with its descendants except the excluded ones. */
 function copyWithout(node: XNode, excluded: Set<XNode>, owner: XNode | null): XNode {
     let copy: XNode;
