@@ -329,6 +329,29 @@ Creates a document, which a function, a template or a variable with `as` can giv
 
 ---
 
+### use-when ✅
+
+Leaves out an element of the stylesheet, with everything inside it, before the transformation starts. It is `use-when` on XSLT elements, and `xsl:use-when` on any other.
+
+```xml
+<xsl:import href="streaming.xsl" use-when="element-available('xsl:source-document')"/>
+
+<xsl:template match="/">
+  <report>
+    <debug xsl:use-when="system-property('xsl:version') = '3.0'">...</debug>
+  </report>
+</xsl:template>
+```
+
+The expression is evaluated when the stylesheet is loaded, so it can't use the source document or variables. In XSLT 3.0, it can use the variables and parameters with `static="yes"` that are declared before it:
+
+```xml
+<xsl:param name="debug" static="yes" select="false()"/>
+<xsl:include href="debug.xsl" use-when="$debug"/>
+```
+
+---
+
 ### xsl:key and xsl:number ✅
 
 In XSLT 2.0, `xsl:key` can have content instead of `use`. Each item that it gives is a value of the key:

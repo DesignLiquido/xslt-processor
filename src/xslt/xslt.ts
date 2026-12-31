@@ -7,7 +7,7 @@
 
 import { convertToSequenceType } from './sequence-type';
 import { Task, runTask } from './task';
-import { createWhitespaceStripper, isWhitespaceText, WhitespaceRule } from './whitespace';
+import { copyDocument, createWhitespaceStripper, isWhitespaceText, WhitespaceRule } from './whitespace';
 import {
     XDocument,
     XNode,
@@ -118,6 +118,8 @@ interface StylesheetTree {
     levels: StylesheetLevel[];
     /** The `xsl:decimal-format` declarations by expanded name, which is empty for the default one. */
     decimalFormats?: Map<string, XsltDecimalFormatSettings>;
+    /** The context of the static expressions, such as `use-when`, with the static variables declared so far. */
+    staticContext: ExprContext;
 }
 
 /**
@@ -454,6 +456,10 @@ export class Xslt {
         this.onNoMatch.clear();
         this.version = '';
         this.forwardsCompatible = false;
+        // Elements are removed by `use-when`, but not from the document of the caller.
+        if (stylesheet.documentElement && this.hasUseWhen(stylesheet.documentElement)) {
+            stylesheet = copyDocument(stylesheet);
+        }
         const expressionContext = new ExprContext([xmlDoc]);
         expressionContext.warningsCallback = this.warningsCallback;
         expressionContext.stylesheetRoot = stylesheet;
@@ -476,6 +482,9 @@ export class Xslt {
                 this.setStylesheetVersion(version, expressionContext);
             }
             this.registerNamespaces([root], expressionContext);
+            if (!this.applyUseWhen(root, this.createStaticContext(version))) {
+                return outputDocument;
+            }
         }
 
         await this.xsltProcessStylesheet(expressionContext, stylesheet, this.outputDocument);
@@ -2720,7 +2729,8 @@ export class Xslt {
      * @returns The stylesheet tree.
      */
     private async loadStylesheetTree(root: XNode): Promise<StylesheetTree> {
-        const tree: StylesheetTree = { levels: [] };
+        const staticContext = this.createStaticContext(xmlGetAttribute(root, 'version') || this.version);
+        const tree: StylesheetTree = { levels: [], staticContext };
         const uri = this.options.stylesheetUri;
         await this.loadStylesheetLevel(root, tree, uri ? [uri] : [], new Map());
 
@@ -2768,15 +2778,23 @@ export class Xslt {
         const addModule = async (moduleRoot: XNode, moduleAncestors: string[]): Promise<void> => {
             level.roots.push(moduleRoot);
             let importsDone = false;
+            const isUsed = this.isUsed(moduleRoot, tree.staticContext);
 
-            for (const child of moduleRoot.childNodes) {
+            // The elements that are not used are removed from the module.
+            for (const child of [...moduleRoot.childNodes]) {
                 if (child.nodeType !== DOM_ELEMENT_NODE) {
                     level.declarations.push(child);
                     continue;
                 }
+                if (!isUsed || !this.applyUseWhen(child, tree.staticContext)) {
+                    moduleRoot.removeChild(child);
+                    continue;
+                }
+                this.declareStaticVariable(child, tree.staticContext);
 
                 const isImport = this.isXsltElement(child, 'import');
-                if (isImport && importsDone) {
+                // Since XSLT 3.0, it can be after other declarations, such as the static parameters.
+                if (isImport && importsDone && tree.staticContext.xsltVersion !== '3.0') {
                     throw new Error('<xsl:import> should be the first child node of <xsl:stylesheet> or <xsl:transform>.');
                 }
                 importsDone = importsDone || !isImport;
@@ -2822,6 +2840,91 @@ export class Xslt {
 
         await addModule(root, ancestors);
         tree.levels.push(level);
+    }
+
+    /** Whether an element, or one inside it, has a `use-when` attribute. */
+    private hasUseWhen(element: XNode): boolean {
+        return this.getUseWhen(element) !== undefined ||
+            element.childNodes.some((child) => child.nodeType === DOM_ELEMENT_NODE && this.hasUseWhen(child));
+    }
+
+    /** Gives the `use-when` of an XSLT element, or the `xsl:use-when` of any other element. */
+    private getUseWhen(element: XNode): string | undefined {
+        const isInstruction = this.isXsltElement(element);
+        return element.childNodes.find(
+            (node) => node.nodeType === DOM_ATTRIBUTE_NODE &&
+                (isInstruction ? node.nodeName === 'use-when' : this.isXsltElement(node, 'use-when'))
+        )?.nodeValue;
+    }
+
+    /**
+     * Creates the context of the static expressions of a stylesheet, which are evaluated before
+     * there is a source document. They can only use the static variables.
+     * @param version The version of the stylesheet.
+     */
+    private createStaticContext(version: string | null): ExprContext {
+        const context = new ExprContext([new XDocument()], ['2.0', '3.0'].includes(version) ? version as '2.0' | '3.0' : '1.0');
+        context.warningsCallback = this.warningsCallback;
+        return context;
+    }
+
+    /** Evaluates the `use-when` of an element (XSLT 2.0 section 3.12). */
+    private isUsed(element: XNode, context: ExprContext): boolean {
+        const useWhen = this.getUseWhen(element);
+        if (useWhen === undefined) {
+            return true;
+        }
+        context.instruction = element;
+        return this.xPath.xPathEval(useWhen, context).booleanValue();
+    }
+
+    /**
+     * Removes the elements inside another one that are not used, by their `use-when`.
+     * @param element The element.
+     * @param context The context of the static expressions.
+     * @returns Whether the element itself is used. If it isn't, the caller has to remove it.
+     */
+    private applyUseWhen(element: XNode, context: ExprContext): boolean {
+        if (!this.isUsed(element, context)) {
+            return false;
+        }
+
+        const unused = element.childNodes.filter(
+            (child) => child.nodeType === DOM_ELEMENT_NODE && !this.applyUseWhen(child, context)
+        );
+        if (unused.length > 0) {
+            // Whitespace is stripped before the elements are removed, since it could end up next to other text.
+            const stripped = element.childNodes.filter((child) => this.isTextNode(child) && !this.xsltPassText(child));
+            [...unused, ...stripped].forEach((child) => element.removeChild(child));
+        }
+        return true;
+    }
+
+    /**
+     * Makes a variable or parameter with `static="yes"` available to the static expressions
+     * after it (XSLT 3.0 section 9.7).
+     * @param declaration A declaration of the stylesheet.
+     * @param context The context of the static expressions.
+     */
+    private declareStaticVariable(declaration: XNode, context: ExprContext): void {
+        const isParameter = this.isXsltElement(declaration, 'param');
+        if (
+            context.xsltVersion !== '3.0' ||
+            !(isParameter || this.isXsltElement(declaration, 'variable')) ||
+            !this.isYes(xmlGetAttribute(declaration, 'static') ?? 'no')
+        ) {
+            return;
+        }
+
+        const name = xmlGetAttribute(declaration, 'name');
+        const given = isParameter && this.options.parameters.find((parameter) => parameter.name === name);
+        context.instruction = declaration;
+        context.setVariable(
+            name,
+            given
+                ? this.convertValue(this.toNodeValue(given.value), declaration, context, 'XTTE0590')
+                : runTask(this.computeVariable(context, declaration))
+        );
     }
 
     /**
@@ -2997,6 +3100,9 @@ export class Xslt {
             }
 
             try {
+                if (packageDoc instanceof XDocument && this.hasUseWhen(packageDoc.documentElement)) {
+                    packageDoc = copyDocument(packageDoc);
+                }
                 // Find the xsl:package root element
                 let packageRoot = packageDoc;
                 if (packageDoc.nodeType === DOM_DOCUMENT_NODE) {

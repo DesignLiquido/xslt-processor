@@ -34,7 +34,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 - [ ] `as` accepts values that the standard rejects: a string or a number is converted to any atomic type, not only values from nodes, and the types of the keys and members of maps and arrays are not checked.
 - [ ] `xsl:function`: the context item of the caller is visible inside, which the standard doesn't allow.
 - [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
-- [ ] `use-when` is ignored.
+- [ ] `document('')` doesn't have the elements that `use-when` leaves out, and `use-when` accepts paths, which find nothing, instead of failing because there is no context item.
 
 ### XPath 2.0 operators
 
@@ -69,7 +69,7 @@ These are incomplete:
 - [ ] `xsl:for-each-group` and `xsl:key`: `composite`.
 - [ ] `xsl:number`: `start-at`.
 - [ ] `xsl:output`: `html-version`. The HTML5 doctype is not written.
-- [ ] Static parameters and shadow attributes (`_select`).
+- [ ] Shadow attributes (`_select`). Static parameters and variables are only checked by `use-when`: declaring one twice with different values, or without `select`, is not an error.
 
 ### Packages
 
