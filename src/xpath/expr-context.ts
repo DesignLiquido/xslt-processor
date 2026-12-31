@@ -12,6 +12,19 @@ import { XNode } from '../dom';
 import { XsltDecimalFormatSettings } from '../xslt/types';
 import { NodeValue } from './values';
 
+/** The `xsl:key` declarations with the same name. */
+export interface XsltKey {
+    declarations: XNode[];
+
+    /**
+     * Gives the nodes of a tree by their key values, in document order. They are collected
+     * the first time that the key is used in the tree.
+     * @param root The root of the tree.
+     * @param context A context of the transformation, which gives the global variables.
+     */
+    getIndex(root: XNode, context: ExprContext): Map<string, XNode[]>;
+}
+
 /**
  * XPath expression evaluation context. An XPath context consists of a
  * DOM node, a list of DOM nodes that contains this node, a number
@@ -52,7 +65,9 @@ export class ExprContext {
     xsltVersion: '1.0' | '2.0' | '3.0';
 
     variables: { [name: string]: NodeValue };
-    keys: { [name: string]: { [key: string]: NodeValue } };
+
+    /** The `xsl:key` declarations, by name. Shared by the contexts of a transformation. */
+    keys: Map<string, XsltKey>;
     knownNamespaces: { [alias: string]: string };
 
     /**
@@ -254,7 +269,7 @@ export class ExprContext {
         this.position = opt_position || 0;
 
         this.variables = opt_variables || {};
-        this.keys = opt_parent?.keys || {};
+        this.keys = opt_parent?.keys ?? new Map();
         this.idIndexes = opt_parent?.idIndexes ?? new WeakMap();
         this.idrefIndexes = opt_parent?.idrefIndexes ?? new WeakMap();
         this.declaredNamespaces = opt_parent?.declaredNamespaces ?? new WeakMap();

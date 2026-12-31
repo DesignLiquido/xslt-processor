@@ -29,7 +29,7 @@ import {
     xmlValue,
     xmlValueLegacyBehavior
 } from '../dom';
-import { ExprContext, XPath, MatchResolver, SortKeyDefinition } from '../xpath';
+import { ExprContext, XPath, MatchResolver, SortKeyDefinition, XsltKey } from '../xpath';
 
 import {
     DOM_ATTRIBUTE_NODE,
@@ -645,7 +645,7 @@ export class Xslt {
                     // Both are resolved in loadStylesheetTree, before any declaration is processed.
                     throw new Error(`<xsl:${template.localName}> must be a child of <xsl:stylesheet> or <xsl:transform>.`);
                 case 'key':
-                    yield this.xsltKey(context, template);
+                    this.xsltKey(context, template);
                     break;
                 case 'matching-substring':
                     // xsl:matching-substring is handled inside xsltAnalyzeString.
@@ -3762,11 +3762,11 @@ export class Xslt {
     }
 
     /**
-     * Implements `xsl:key`.
+     * Implements `xsl:key`. The nodes are only collected when `key()` needs them.
      * @param context The Expression Context.
      * @param template The template.
      */
-    protected *xsltKey(context: ExprContext, template: XNode): Task {
+    protected xsltKey(context: ExprContext, template: XNode): void {
         // `name`, `match`, and `use` are required. Since XSLT 2.0, the content can replace `use`.
         const name: string = xmlGetAttribute(template, 'name');
         const match: string = xmlGetAttribute(template, 'match');
@@ -3794,37 +3794,86 @@ export class Xslt {
             throw new Error(errorMessage);
         }
 
-        if (!(name in context.keys)) {
-            context.keys[name] = {};
+        if (!context.keys.has(name)) {
+            context.keys.set(name, this.createKey(name));
         }
-
-        // Test each descendant node individually against the match pattern.
-        // This correctly handles both relative (e.g. "City") and absolute
-        // (e.g. "/Response/Content/Cities/City") match patterns, and supports
-        // multiple nodes sharing the same key value.
-        const allNodes = this.collectAllDescendants(context.root);
-        for (const node of allNodes) {
-            if (nodeMatchesPattern(node, match, context, this.matchResolver, this.xPath)) {
-                const nodeContext = context.clone([node], 0);
-                const keyValues: string[] = use
-                    ? this.evaluateKeyValues(use, nodeContext)
-                    : yield this.evaluateKeyContent(nodeContext, template);
-                for (const keyValue of Array.from(new Set(keyValues))) {
-                    if (!Object.prototype.hasOwnProperty.call(context.keys[name], keyValue)) {
-                        context.keys[name][keyValue] = new NodeSetValue([node]);
-                    } else {
-                        context.keys[name][keyValue].nodeSetValue().push(node);
-                    }
-                }
-            }
-        }
+        context.keys.get(name).declarations.push(template);
     }
 
     /**
-     * Evaluates the `use` attribute of `xsl:key`. If it gives nodes, the node has a key
-     * value for each: its string value (XSLT 1.0 section 12.2).
+     * Creates a key without declarations.
+     * @param name The name of the key.
+     */
+    private createKey(name: string): XsltKey {
+        const declarations: XNode[] = [];
+        const indexes = new WeakMap<XNode, Map<string, XNode[]>>();
+        const incomplete = new Set<XNode>();
+        const getIndex = (root: XNode, context: ExprContext) => {
+            let index = indexes.get(root);
+            if (!index) {
+                if (incomplete.has(root)) {
+                    throw new XPathDynamicError('XTDE0640', `The key "${name}" depends on itself.`);
+                }
+                incomplete.add(root);
+                try {
+                    index = runTask(this.indexKey(root, declarations, context));
+                } finally {
+                    incomplete.delete(root);
+                }
+                indexes.set(root, index);
+            }
+            return index;
+        };
+        return { declarations, getIndex };
+    }
+
+    /**
+     * Collects the nodes of a tree that have a key, by key value.
+     * @param root The root of the tree.
+     * @param declarations The `xsl:key` elements of the key.
+     * @param context A context of the transformation.
+     */
+    private *indexKey(root: XNode, declarations: XNode[], context: ExprContext): Task<Map<string, XNode[]>> {
+        const index = new Map<string, XNode[]>();
+        // A key can use global variables, but not the ones of the template that calls key().
+        const keyContext = (context.globalContext ?? context).clone([root], 0);
+        keyContext.root = root;
+
+        // Each node is tested individually against the pattern, which can be relative, as in
+        // "City", or absolute, as in "/Response/Content/Cities/City".
+        for (const node of [root, ...this.collectAllDescendants(root)]) {
+            const values = new Set<string>();
+            for (const declaration of declarations) {
+                keyContext.instruction = declaration;
+                const match = xmlGetAttribute(declaration, 'match');
+                if (nodeMatchesPattern(node, match, keyContext, this.matchResolver, this.xPath)) {
+                    const use = xmlGetAttribute(declaration, 'use');
+                    const nodeContext = keyContext.clone([node], 0);
+                    const nodeValues: string[] = use
+                        ? this.evaluateKeyValues(use, nodeContext)
+                        : yield this.evaluateKeyContent(nodeContext, declaration);
+                    nodeValues.forEach((value) => values.add(value));
+                }
+            }
+            values.forEach((value) => {
+                if (!index.has(value)) {
+                    index.set(value, []);
+                }
+                index.get(value).push(node);
+            });
+        }
+        return index;
+    }
+
+    /**
+     * Evaluates the `use` attribute of `xsl:key`. The node has a key value for each node that
+     * it gives (XSLT 1.0 section 12.2) or, since XSLT 2.0, for each item.
      */
     private evaluateKeyValues(use: string, context: ExprContext): string[] {
+        if (!this.isXslt10(context)) {
+            return this.xPath.xPathEvalSequence(use, context).map((item) => this.itemToString(item));
+        }
+
         const result = this.xPath.xPathEval(use, context);
         return result instanceof NodeSetValue
             ? result.nodeSetValue().map((node: XNode) => xmlValue(node, true))

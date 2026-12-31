@@ -161,3 +161,85 @@ describe('xsl:key with content (XSLT 2.0)', () => {
         await assert.rejects(count('<xsl:key name="k" match="i">x</xsl:key>', 'x', '1.0'), /missing required parameters: use/);
     });
 });
+
+describe('key() in the parts of a transformation', () => {
+    const SOURCE = '<r><g id="1"><i k="x" t="a b">1</i><i k="y">2</i></g><g id="2"><i k="x">3</i></g></r>';
+    const OTHER = '<r><i k="x">E1</i><i k="x">E2</i></r>';
+    const BY_K = '<xsl:key name="k" match="i" use="@k"/>';
+
+    const run = (declarations: string, body: string, version = '2.0') => {
+        const xmlParser = new XmlParser();
+        const documentLoader = (uri: string) => uri.endsWith('other.xml') ? xmlParser.xmlParse(OTHER) : null;
+        return new Xslt({ documentLoader }).xsltProcess(
+            xmlParser.xmlParse(SOURCE),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="${version}" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="text"/>` +
+                    `${declarations}<xsl:template match="/">${body}</xsl:template></xsl:stylesheet>`
+            )
+        );
+    };
+    const list = (select: string) => `<xsl:for-each select="${select}">[<xsl:value-of select="."/>]</xsl:for-each>`;
+
+    it.each([
+        ["key('k', 'x', r/g[2])", '[3]'],
+        ["key('k', 'x', r/g[1]/i[1])", '[1]'],
+        ["key('k', 'x', /)", '[1][3]'],
+        ["key('k', 'x', document('other.xml'))", '[E1][E2]'],
+        ["document('other.xml')/key('k', 'x')", '[E1][E2]'],
+        ["key('k', ('y', 'x'))", '[1][2][3]']
+    ])('%s gives %s', async (select, expected) => {
+        assert.equal(await run(BY_K, list(select)), expected);
+    });
+
+    it.each(['r/none', 'r/g', "'a'"])('the third argument can not be %s', async (top) => {
+        await assert.rejects(run(BY_K, list(`key('k', 'x', ${top})`)), /XPTY0004/);
+    });
+
+    it('looks in the document of the context node', async () => {
+        const body = `<xsl:for-each select="document('other.xml')">${list("key('k', 'x')")}</xsl:for-each>`;
+        assert.equal(await run(BY_K, body, '1.0'), '[E1][E2]');
+    });
+
+    it('looks in the tree of a variable', async () => {
+        const body = `<xsl:variable name="v"><i k="x">T</i></xsl:variable>${list("key('k', 'x', $v)")}${list("key('k', 'x')")}`;
+        assert.equal(await run(BY_K, body), '[T][1][3]');
+    });
+
+    it('looks in the source document if the context item is not a node', async () => {
+        const body = `<xsl:for-each select="('x', 'y')">${list("key('k', .)")}</xsl:for-each>`;
+        assert.equal(await run(BY_K, body), '[1][3][2]');
+    });
+
+    it('matches an absolute pattern in another document', async () => {
+        const key = '<xsl:key name="k" match="/r/i" use="@k"/>';
+        assert.equal(await run(key, list("key('k', 'x', document('other.xml'))")), '[E1][E2]');
+    });
+
+    it('can use global variables in match and use, but not local ones', async () => {
+        const variable = '<xsl:variable name="s" select="\'x\'"/>';
+        const local = '<xsl:variable name="s" select="\'local\'"/>';
+        const use = '<xsl:key name="k" match="i" use="concat(@k, $s)"/>';
+        assert.equal(await run(use + variable, local + list("key('k', 'xx')"), '1.0'), '[1][3]');
+        const match = '<xsl:key name="k" match="i[@k = $s]" use="1"/>';
+        assert.equal(await run(match + variable, local + list("key('k', '1')")), '[1][3]');
+    });
+
+    it('can be used by a global variable declared before the variables of the key', async () => {
+        const declarations = '<xsl:variable name="v" select="count(key(\'k\', \'x!\'))"/>' +
+            '<xsl:key name="k" match="i" use="concat(@k, $s)"/><xsl:variable name="s" select="\'!\'"/>';
+        assert.equal(await run(declarations, '<xsl:value-of select="$v"/>', '1.0'), '2');
+    });
+
+    it('fails if the key depends on itself', async () => {
+        await assert.rejects(run('<xsl:key name="k" match="i" use="key(\'k\', \'x\')"/>', list("key('k', 'x')")), /XTDE0640/);
+    });
+
+    it('gives each node once, in document order, with several declarations', async () => {
+        const keys = `${BY_K}<xsl:key name="k" match="i" use="substring(@k, 1, 1)"/><xsl:key name="k" match="g" use="'x'"/>`;
+        assert.equal(await run(keys, list("key('k', 'x')"), '1.0'), '[12][1][3][3]');
+    });
+
+    it('can match the document node', async () => {
+        assert.equal(await run('<xsl:key name="k" match="/" use="\'d\'"/>', '<xsl:value-of select="count(key(\'k\', \'d\'))"/>'), '1');
+    });
+});

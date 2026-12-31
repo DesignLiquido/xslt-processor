@@ -8,7 +8,7 @@ export { XPath, Expression, LocationExpr, UnionExpr, SortKeyDefinition } from '.
 export { NodeValue, StringValue, NumberValue, BooleanValue, NodeSetValue } from './values';
 
 // Expression context
-export { ExprContext } from './expr-context';
+export { ExprContext, XsltKey } from './expr-context';
 
 // Match resolver for XSLT pattern matching
 export { MatchResolver } from './match-resolver';

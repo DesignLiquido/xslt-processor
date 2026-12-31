@@ -29,7 +29,7 @@ Please remove an item in the same PR that implements it. What was added in each 
 - [ ] An element in no namespace that is written inside one with a default namespace needs `xmlns=""`, which is not added. With `<a xmlns="urn:x"><xsl:copy-of select="b"/></a>`, `b` ends up in `urn:x` when the output is parsed.
 - [ ] `xsl:element` and `xsl:attribute` only give a warning for a prefix that is not declared, not the errors `XTDE0830` and `XTDE0860`.
 - [ ] `xsl:namespace-alias` doesn't change the prefixes of attributes.
-- [ ] `xsl:key` can't use global variables, and only has the nodes of the source document. The third argument of `key()` is ignored.
+- [ ] `key()` compares all values as strings, compares the name of the key without resolving its prefix, and gives nothing for a name that doesn't exist, instead of failing with `XTDE1260`. If the context item is not a node, it uses the source document instead of failing with `XTDE1270`.
 - [ ] `xsl:number` writes ordinals and numbers in words only in English, and writes a negative `value`, or one that is not a number, instead of failing with `XTDE0980`.
 - [ ] `as` accepts values that the standard rejects: a string or a number is converted to any atomic type, not only values from nodes, and the types of the keys and members of maps and arrays are not checked.
 - [ ] `xsl:function`: the context item of the caller is visible inside, which the standard doesn't allow.
