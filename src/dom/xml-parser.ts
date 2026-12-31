@@ -52,6 +52,9 @@ export class XmlParser {
      * @returns A DOM document.
      */
     xmlParse(xmlOrHtml: string, documentUri: string | null = null): XDocument {
+        // Line endings are read as line feeds, whatever the platform the file comes from
+        // (XML 1.0 section 2.11). A carriage return can still be written as `&#13;`.
+        xmlOrHtml = xmlOrHtml.replace(/\r\n?/g, '\n');
         const xmlDocument = xmlOrHtml.toUpperCase().startsWith('<!DOCTYPE HTML')
             ? this.htmlParse(xmlOrHtml)
             : this.xmlStrictParse(xmlOrHtml);
