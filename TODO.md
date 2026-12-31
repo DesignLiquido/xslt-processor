@@ -20,7 +20,6 @@ Please remove an item in the same PR that implements it. What was added in each 
 
 ### Missing instructions and declarations
 
-- [ ] `xsl:character-map` and `xsl:output-character`
 - [ ] `xsl:import-schema`, and schema awareness in general
 
 ### Incomplete instructions
@@ -33,7 +32,8 @@ Please remove an item in the same PR that implements it. What was added in each 
 - [ ] `xsl:number` writes ordinals and numbers in words only in English, and writes a negative `value`, or one that is not a number, instead of failing with `XTDE0980`.
 - [ ] `as` accepts values that the standard rejects: a string or a number is converted to any atomic type, not only values from nodes, and the types of the keys and members of maps and arrays are not checked.
 - [ ] `xsl:function`: the context item of the caller is visible inside, which the standard doesn't allow.
-- [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, `use-character-maps`, and the XHTML rules of `method="xhtml"`.
+- [ ] `xsl:output` with a `name` changes the main result, as if it had no name, and the `format` of `xsl:result-document` is ignored.
+- [ ] `xsl:output`: `byte-order-mark`, `normalization-form`, and the XHTML rules of `method="xhtml"`.
 - [ ] `document('')` doesn't have the elements that `use-when` leaves out, and `use-when` accepts paths, which find nothing, instead of failing because there is no context item.
 
 ### XPath 2.0 operators
@@ -69,6 +69,7 @@ These are incomplete:
 - [ ] `xsl:for-each-group` and `xsl:key`: `composite`.
 - [ ] `xsl:number`: `start-at`.
 - [ ] `xsl:output`: `html-version`. The HTML5 doctype is not written.
+- [ ] Character maps are not used by the `json` output method.
 - [ ] Shadow attributes (`_select`). Static parameters and variables are only checked by `use-when`: declaring one twice with different values, or without `select`, is not an error.
 
 ### Packages

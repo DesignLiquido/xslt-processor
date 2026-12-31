@@ -608,6 +608,8 @@ After version 6.2.0:
 - The `match` and `use` of `<xsl:key>` can use global variables. They are only evaluated when `key()` is used, so an error in a key that is never used is not reported.
 - `use-when` is supported: `<xsl:template use-when="false()">` and `<p xsl:use-when="false()">` are left out of the stylesheet. Before, it was ignored. It can't use the source document or the variables of the stylesheet, except the ones with `static="yes"` in XSLT 3.0.
 - In XSLT 3.0, `<xsl:import>` can be after other declarations.
+- `<xsl:character-map>` is supported in XSLT 2.0 and later. Before, it was an error, and `use-character-maps` was ignored.
+- In `<xsl:result-document>`, `cdata-section-elements` is added to the one of `<xsl:output>`. Before, it replaced it.
 - In XPath, `document-node()` also matches the tree of a variable, as in `$tree/self::document-node()`, and `document-node(element(name))` needs exactly one element at the top of the document. A failed `treat as` has the error code `err:XPDY0050`.
 - The `protected` methods of `Xslt` that process instructions, such as `xsltChildNodes()`, are no longer `async`: most of them are generators. This only matters for classes that extend `Xslt`. In them, write `*xsltIf(...)` instead of `async xsltIf(...)`, and `yield` instead of `await`. `xsltProcess()` and `xsltProcessToDocument()` still return promises.
 - In `<xsl:iterate>`, `position()` and `last()` are the position of the item and the number of items. Before, both were always 1.

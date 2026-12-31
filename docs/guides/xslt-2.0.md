@@ -329,6 +329,25 @@ Creates a document, which a function, a template or a variable with `as` can giv
 
 ---
 
+### xsl:character-map ✅
+
+Replaces characters of text and attributes when the result is written. The strings are written as they are, without escaping, so they can have entities or markup of other languages:
+
+```xml
+<xsl:output method="html" use-character-maps="entities"/>
+
+<xsl:character-map name="entities">
+  <xsl:output-character character="&#160;" string="&amp;nbsp;"/>
+  <xsl:output-character character="&#8364;" string="&amp;euro;"/>
+</xsl:character-map>
+```
+
+`use-character-maps` has one or more names, on `xsl:output`, on `xsl:result-document`, or on another `xsl:character-map`. If a character is in several maps, the last one is used.
+
+Characters in comments, in CDATA sections and in text with `disable-output-escaping="yes"` are not replaced. Neither are the ones in the document that `xsltProcessToDocument()` returns, since it is not written as text.
+
+---
+
 ### use-when ✅
 
 Leaves out an element of the stylesheet, with everything inside it, before the transformation starts. It is `use-when` on XSLT elements, and `xsl:use-when` on any other.
