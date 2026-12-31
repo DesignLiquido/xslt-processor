@@ -71,4 +71,20 @@ describe('escape', () => {
 
         assert.equal(outXmlString, '<root dish="eat&quot;hunger">Fish</root>');
     });
+
+    it('reads line breaks and tabs in attributes as spaces', () => {
+        const xmlString = '<root dish="fish\n  and\tpie" drink=\'black\r\ntea\'>Fish</root>';
+
+        const outXmlString = xmlText(xmlParser.xmlParse(xmlString));
+
+        assert.equal(outXmlString, '<root dish="fish   and pie" drink="black tea">Fish</root>');
+    });
+
+    it('keeps line breaks and tabs written as references in attributes', () => {
+        const xmlString = '<root dish="fish&#10;and&#9;pie&#13;">Fish</root>';
+
+        const outXmlString = xmlText(xmlParser.xmlParse(xmlString));
+
+        assert.equal(outXmlString, xmlString);
+    });
 });

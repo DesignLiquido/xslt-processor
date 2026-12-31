@@ -36,4 +36,36 @@ describe('xsl:attribute', () => {
         const attribute = '<xsl:attribute name="k" select="r/a" separator=",">x</xsl:attribute>';
         expect(await transform(attribute, '1.0')).toBe('<o k="x"/>');
     });
+
+    it('matches a value that is split over two lines in the document', async () => {
+        const xmlParser = new XmlParser();
+        const result = await new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r><a class="big\nred"/></r>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                    <xsl:template match="/"><o><xsl:copy-of select="r/a[@class = 'big red']"/></o></xsl:template>
+                </xsl:stylesheet>`
+            )
+        );
+        expect(result).toBe('<o><a class="big red"/></o>');
+    });
+
+    it.each([
+        ['xml', '<o k="a&#10;b&#9;c"/>'],
+        ['html', '<o k="a\nb\tc"></o>']
+    ])('writes line breaks and tabs in the %s output method', async (method, expected) => {
+        const xmlParser = new XmlParser();
+        const result = await new Xslt().xsltProcess(
+            xmlParser.xmlParse('<r/>'),
+            xmlParser.xmlParse(
+                `<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                    <xsl:output method="${method}"/>
+                    <xsl:template match="/">
+                        <o><xsl:attribute name="k">a&#10;b&#9;c</xsl:attribute></o>
+                    </xsl:template>
+                </xsl:stylesheet>`
+            )
+        );
+        expect(result).toBe(expected);
+    });
 });

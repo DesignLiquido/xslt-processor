@@ -526,6 +526,7 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
         attributes = node.childNodes.filter((n) => n.nodeType === DOM_ATTRIBUTE_NODE);
     }
 
+    const isHtmlElement = xmlIsHtmlElement(node, options);
     for (let i = 0; i < attributes.length; ++i) {
         const attribute = attributes[i];
         if (!attribute) {
@@ -540,7 +541,8 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
         }
 
         if (attribute.nodeName && attribute.nodeValue !== null && attribute.nodeValue !== undefined) {
-            buffer.push(` ${xmlFullNodeName(attribute)}="${xmlEscapeUnencodable(xmlEscapeAttr(attribute.nodeValue), options)}"`);
+            const value = xmlEscapeAttr(attribute.nodeValue, isHtmlElement);
+            buffer.push(` ${xmlFullNodeName(attribute)}="${xmlEscapeUnencodable(value, options)}"`);
         }
     }
 
@@ -567,7 +569,6 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
     const isRawText = options.outputMethod === 'html' && ['script', 'style'].includes(node.nodeName.toLowerCase());
     const isCdataSection = xmlIsCdataSectionElement(node, options);
     if (childNodes.every((child) => child.nodeType === DOM_TEXT_NODE && !child.nodeValue)) {
-        const isHtmlElement = xmlIsHtmlElement(node, options);
         if (isHtmlElement && HTML_VOID_ELEMENTS.includes(node.nodeName.toLowerCase())) {
             buffer.push('>');
         } else if (options.selfClosingTags && childNodes.length === 0 && !isHtmlElement) {
@@ -704,11 +705,15 @@ export function xmlEscapeText(s: string): string {
  * reference start delimiter &, and double quotes ("). The escaped string can be
  * used in double quoted XML attribute value portions (i.e. in
  * attributes within start tags).
+ * Line breaks and tabs are written as references, since an XML parser would
+ * read them as spaces. An HTML parser keeps them.
  * @param s The string to be escaped.
+ * @param isHtml Whether the attribute is written by the rules of HTML.
  * @returns The escaped string.
  */
-function xmlEscapeAttr(s: string): string {
-    return xmlEscapeText(s).replace(/"/g, '&quot;');
+function xmlEscapeAttr(s: string, isHtml: boolean = false): string {
+    const escaped = xmlEscapeText(s).replace(/"/g, '&quot;');
+    return isHtml ? escaped : escaped.replace(/[\t\n\r]/g, (character) => `&#${character.charCodeAt(0)};`);
 }
 
 /**

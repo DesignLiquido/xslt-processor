@@ -298,7 +298,10 @@ export class XmlParser {
 
                     let attribute;
                     while ((attribute = regexAttribute.exec(text))) {
-                        const val = htmlEntityDecode(attribute[5] || attribute[7] || '');
+                        // A line break or a tab in the value is read as a space (XML 1.0 section 3.3.3).
+                        // One written as a character reference, such as `&#10;`, is kept.
+                        const literal = (attribute[5] || attribute[7] || '').replace(/\r\n|[\t\n\r]/g, ' ');
+                        const val = htmlEntityDecode(literal);
                         domSetAttribute(node, attribute[1], val);
                     }
                     this.addDefaultAttributes(node, xmlDocument);
