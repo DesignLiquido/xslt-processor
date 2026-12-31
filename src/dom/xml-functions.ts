@@ -340,6 +340,36 @@ function xmlEscapeUnencodable(
 }
 
 /**
+ * Replaces the characters that are in the character map, and writes the rest of the text.
+ * @param text The text.
+ * @param options XML output options.
+ * @param write Writes the parts of the text that are not replaced, such as by escaping them.
+ */
+function xmlMapCharacters(
+    text: string,
+    options: XmlOutputOptions,
+    write: (part: string) => string = (part) => part
+): string {
+    const { characterMap } = options;
+    if (!characterMap?.size) {
+        return write(text);
+    }
+
+    let result = '';
+    let pending = '';
+    for (const character of Array.from(`${text}`)) {
+        const replacement = characterMap.get(character);
+        if (replacement === undefined) {
+            pending += character;
+        } else {
+            result += write(pending) + replacement;
+            pending = '';
+        }
+    }
+    return result + write(pending);
+}
+
+/**
  * Whether an element of the output is written by the rules of HTML. In the `html` output
  * method, elements in a namespace, such as those of SVG, are written as XML (XSLT 1.0
  * section 16.2). XHTML elements are not, since HTML 5 has them in that namespace.
@@ -434,18 +464,19 @@ function xmlTransformedTextRecursive(node: XNode, buffer: string[], options: Xml
         // `stripWhitespaceOutput` option asks for the behaviour before version 6.
         if (node.nodeValue && !(options.stripWhitespaceOutput && xmlIsIgnorableWhitespace(node))) {
             // The text output method writes characters as they are, without escaping.
-            const finalText =
-                node.escape && options.escape && options.outputMethod !== 'text'
-                    ? xmlEscapeUnencodable(xmlEscapeText(node.nodeValue), options)
-                    : node.nodeValue;
-            buffer.push(finalText);
+            const isText = options.outputMethod === 'text';
+            const write = options.escape && !isText
+                ? (text: string) => xmlEscapeUnencodable(xmlEscapeText(text), options)
+                : undefined;
+            // With `disable-output-escaping`, characters are not replaced either.
+            buffer.push(node.escape || isText ? xmlMapCharacters(node.nodeValue, options, write) : node.nodeValue);
         }
     } else if (nodeType === DOM_CDATA_SECTION_NODE) {
         if (options.outputMethod === 'text') {
             // For text output, extract the raw content without CDATA markers
-            buffer.push(nodeValue);
+            buffer.push(xmlMapCharacters(nodeValue, options));
         } else if (options.cData) {
-            buffer.push(xmlEscapeUnencodable(xmlEscapeText(nodeValue), options));
+            buffer.push(xmlMapCharacters(nodeValue, options, (text) => xmlEscapeUnencodable(xmlEscapeText(text), options)));
         } else {
             buffer.push(`<![CDATA[${nodeValue}]]>`);
         }
@@ -540,7 +571,11 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
         }
 
         if (attribute.nodeName && attribute.nodeValue !== null && attribute.nodeValue !== undefined) {
-            buffer.push(` ${xmlFullNodeName(attribute)}="${xmlEscapeUnencodable(xmlEscapeAttr(attribute.nodeValue), options)}"`);
+            const write = (text: string) => xmlEscapeUnencodable(xmlEscapeAttr(text), options);
+            const value = isNamespaceDeclaration(attribute)
+                ? write(attribute.nodeValue)
+                : xmlMapCharacters(attribute.nodeValue, options, write);
+            buffer.push(` ${xmlFullNodeName(attribute)}="${value}"`);
         }
     }
 
@@ -598,7 +633,7 @@ function xmlElementLogicTrivial(node: XNode, buffer: string[], options: XmlOutpu
                     text += childNodes[++i].nodeValue;
                 }
                 if (isRawText) {
-                    buffer.push(text);
+                    buffer.push(xmlMapCharacters(text, options));
                 } else if (text) {
                     // `]]>` can't be inside a section: it is split between two.
                     // Neither can references.

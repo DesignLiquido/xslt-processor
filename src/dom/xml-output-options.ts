@@ -36,4 +36,9 @@ export type XmlOutputOptions = {
     doctypeSystem?: string;
     /** The elements whose text is written in CDATA sections, except in the `html` output method. */
     cdataSectionElements?: { namespaceUri: string; localName: string }[];
+    /**
+     * The strings that replace characters of text and attributes, from `xsl:character-map`.
+     * They are written as they are, without escaping.
+     */
+    characterMap?: Map<string, string>;
 }
