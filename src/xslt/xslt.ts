@@ -7,7 +7,7 @@
 
 import { convertToSequenceType } from './sequence-type';
 import { Task, runTask } from './task';
-import { createWhitespaceStripper, isWhitespaceText, WhitespaceRule } from './whitespace';
+import { copyDocument, createWhitespaceStripper, isWhitespaceText, WhitespaceRule } from './whitespace';
 import {
     XDocument,
     XNode,
@@ -118,6 +118,10 @@ interface StylesheetTree {
     levels: StylesheetLevel[];
     /** The `xsl:decimal-format` declarations by expanded name, which is empty for the default one. */
     decimalFormats?: Map<string, XsltDecimalFormatSettings>;
+    /** The character maps by expanded name, with the ones that they use. */
+    characterMaps?: Map<string, Map<string, string>>;
+    /** The context of the static expressions, such as `use-when`, with the static variables declared so far. */
+    staticContext: ExprContext;
 }
 
 /**
@@ -454,6 +458,10 @@ export class Xslt {
         this.onNoMatch.clear();
         this.version = '';
         this.forwardsCompatible = false;
+        // Elements are removed by `use-when`, but not from the document of the caller.
+        if (stylesheet.documentElement && this.hasUseWhen(stylesheet.documentElement)) {
+            stylesheet = copyDocument(stylesheet);
+        }
         const expressionContext = new ExprContext([xmlDoc]);
         expressionContext.warningsCallback = this.warningsCallback;
         expressionContext.stylesheetRoot = stylesheet;
@@ -476,6 +484,9 @@ export class Xslt {
                 this.setStylesheetVersion(version, expressionContext);
             }
             this.registerNamespaces([root], expressionContext);
+            if (!this.applyUseWhen(root, this.createStaticContext(version))) {
+                return outputDocument;
+            }
         }
 
         await this.xsltProcessStylesheet(expressionContext, stylesheet, this.outputDocument);
@@ -562,6 +573,12 @@ export class Xslt {
                     break;
                 case 'call-template':
                     yield this.xsltCallTemplate(context, template, output);
+                    break;
+                case 'character-map':
+                    // Already collected. See `collectCharacterMaps`.
+                    if (!this.supportsCharacterMaps()) {
+                        yield this.xsltUnknownInstruction(context, template, output);
+                    }
                     break;
                 case 'choose':
                     yield this.xsltChoose(context, template, output);
@@ -1603,11 +1620,24 @@ export class Xslt {
             this.outputIndent = this.isYes(indent);
         }
 
-        const properties = this.readOutputProperties(template);
-        if (properties.cdataSectionElements) {
-            properties.cdataSectionElements.push(...(this.outputProperties.cdataSectionElements ?? []));
+        this.outputProperties = this.mergeOutputProperties(this.readOutputProperties(template));
+    }
+
+    /**
+     * Adds properties to the ones of `xsl:output`. They replace the ones with the same name,
+     * except for the CDATA section elements and the character maps, that add up.
+     */
+    private mergeOutputProperties(properties: Partial<XmlOutputOptions>): Partial<XmlOutputOptions> {
+        const { cdataSectionElements, characterMap } = this.outputProperties;
+        const merged = { ...this.outputProperties, ...properties };
+        if (cdataSectionElements && properties.cdataSectionElements) {
+            merged.cdataSectionElements = [...cdataSectionElements, ...properties.cdataSectionElements];
         }
-        this.outputProperties = { ...this.outputProperties, ...properties };
+        if (characterMap && properties.characterMap) {
+            merged.characterMap = new Map(characterMap);
+            properties.characterMap.forEach((value, character) => merged.characterMap.set(character, value));
+        }
+        return merged;
     }
 
     /**
@@ -1670,7 +1700,126 @@ export class Xslt {
             });
         }
 
+        const characterMaps = xmlGetAttribute(template, 'use-character-maps');
+        if (characterMaps && this.supportsCharacterMaps()) {
+            const maps = this.getStylesheetTree(template)?.characterMaps;
+            properties.characterMap = this.combineCharacterMaps(template, characterMaps, (name) => maps?.get(name));
+        }
+
         return properties;
+    }
+
+    /** Whether the stylesheet can have character maps, which are from XSLT 2.0. */
+    private supportsCharacterMaps(): boolean {
+        return ['2.0', '3.0'].includes(this.version);
+    }
+
+    /**
+     * Combines the character maps of a `use-character-maps` attribute. If a character is in
+     * more than one, the last one is used.
+     * @param template The element with the attribute.
+     * @param names The value of the attribute.
+     * @param find Finds a character map by its expanded name.
+     */
+    private combineCharacterMaps(
+        template: XNode,
+        names: string,
+        find: (name: string) => Map<string, string> | undefined
+    ): Map<string, string> {
+        const combined = new Map<string, string>();
+        for (const name of names.trim().split(/\s+/).filter(Boolean)) {
+            const map = find(this.expandDeclarationName(template, name));
+            if (!map) {
+                throw new XPathDynamicError(
+                    'XTSE1590',
+                    `<${template.nodeName}>: there is no <xsl:character-map> named "${name}".`
+                );
+            }
+            map.forEach((value, character) => combined.set(character, value));
+        }
+        return combined;
+    }
+
+    /**
+     * Collects the `xsl:character-map` declarations of a stylesheet (XSLT 2.0 section 20.1).
+     * @param tree The stylesheet tree.
+     * @returns The character maps by expanded name, with the ones that they use.
+     */
+    private collectCharacterMaps(tree: StylesheetTree): Map<string, Map<string, string>> {
+        // The levels go from the lowest to the highest import precedence, so the last map is used.
+        const declarations = new Map<string, XNode>();
+        for (const level of tree.levels) {
+            const names = new Set<string>();
+            for (const declaration of level.declarations) {
+                if (declaration.nodeType !== DOM_ELEMENT_NODE || !this.isXsltElement(declaration, 'character-map')) {
+                    continue;
+                }
+                const name = this.expandDeclarationName(
+                    declaration,
+                    this.getRequiredAttribute(declaration, 'name')
+                );
+                if (names.has(name)) {
+                    throw new XPathDynamicError('XTSE1580', `There is more than one <xsl:character-map> named "${name}".`);
+                }
+                names.add(name);
+                declarations.set(name, declaration);
+            }
+        }
+
+        const maps = new Map<string, Map<string, string>>();
+        const incomplete = new Set<string>();
+        const find = (name: string): Map<string, string> | undefined => {
+            const declaration = declarations.get(name);
+            if (!declaration || maps.has(name)) {
+                return maps.get(name);
+            }
+            if (incomplete.has(name)) {
+                throw new XPathDynamicError('XTSE1600', `The <xsl:character-map> named "${name}" uses itself.`);
+            }
+            incomplete.add(name);
+            // The characters of the map itself come after the ones of the maps that it uses.
+            const map = this.combineCharacterMaps(
+                declaration,
+                xmlGetAttribute(declaration, 'use-character-maps') ?? '',
+                find
+            );
+            this.readOutputCharacters(declaration, map);
+            maps.set(name, map);
+            return map;
+        };
+        Array.from(declarations.keys()).forEach(find);
+        return maps;
+    }
+
+    /**
+     * Reads the `xsl:output-character` elements of a character map.
+     * @param declaration The `xsl:character-map` element.
+     * @param map The map to add the characters to.
+     */
+    private readOutputCharacters(declaration: XNode, map: Map<string, string>): void {
+        for (const child of declaration.childNodes) {
+            if (child.nodeType === DOM_ELEMENT_NODE && this.isXsltElement(child, 'output-character')) {
+                const character = this.getRequiredAttribute(child, 'character');
+                if (Array.from(character).length !== 1) {
+                    throw new XPathDynamicError(
+                        'XTSE0020',
+                        `<xsl:output-character>: "${character}", in the character attribute, is not one character.`
+                    );
+                }
+                map.set(character, this.getRequiredAttribute(child, 'string'));
+            } else if (child.nodeType === DOM_ELEMENT_NODE || (this.isTextNode(child) && this.xsltPassText(child))) {
+                throw new XPathDynamicError('XTSE0010', '<xsl:character-map> can only contain <xsl:output-character>.');
+            }
+        }
+    }
+
+    /** Gives an attribute that an element must have. It can be empty. */
+    private getRequiredAttribute(element: XNode, name: string): string {
+        const value = xmlGetAttribute(element, name);
+        if (value === null || value === undefined) {
+            throw new XPathDynamicError('XTSE0010', `<${element.nodeName}> requires the attribute "${name}".`);
+        }
+        return value;
     }
 
     /**
@@ -1696,7 +1845,7 @@ export class Xslt {
         }
 
         // A named format doesn't take anything from the default one (XSLT 1.0 section 12.3).
-        const expandedName = this.expandDecimalFormatName(template, name ?? '');
+        const expandedName = this.expandDeclarationName(template, name ?? '');
         const inherited = formats.get(expandedName) ?? context.decimalFormatSettings;
         formats.set(expandedName, {
             name,
@@ -1721,7 +1870,7 @@ export class Xslt {
      */
     private findDecimalFormat(node: XNode, name: string): XsltDecimalFormatSettings | undefined {
         const formats = this.getStylesheetTree(node)?.decimalFormats;
-        const expandedName = this.expandDecimalFormatName(node, name);
+        const expandedName = this.expandDeclarationName(node, name);
         let settings = formats?.get(expandedName);
         if (!settings && formats && /^[^{]+:/.test(name)) {
             // Some expressions, such as `test` in `xsl:when`, are not evaluated from the element they
@@ -1736,12 +1885,12 @@ export class Xslt {
     }
 
     /**
-     * Expands the name of a decimal format to `{uri}local`, or just `local` without a namespace.
+     * Expands the name of a declaration, such as a decimal format, to `{uri}local`, or just `local` without a namespace.
      * @param node The node with the namespaces in scope.
      * @param name The name: `local`, `prefix:local` or `Q{uri}local`.
      * @returns The expanded name.
      */
-    private expandDecimalFormatName(node: XNode, name: string): string {
+    private expandDeclarationName(node: XNode, name: string): string {
         const [, uri, prefix, localName] = /^(?:Q\{([^}]*)\}|([^:]*):)?(.*)$/.exec(name.trim());
         const namespaceUri = uri ?? (prefix && this.resolveNamespaceUriForPrefix(node, prefix));
         return namespaceUri ? `{${namespaceUri}}${localName}` : localName;
@@ -2720,7 +2869,8 @@ export class Xslt {
      * @returns The stylesheet tree.
      */
     private async loadStylesheetTree(root: XNode): Promise<StylesheetTree> {
-        const tree: StylesheetTree = { levels: [] };
+        const staticContext = this.createStaticContext(xmlGetAttribute(root, 'version') || this.version);
+        const tree: StylesheetTree = { levels: [], staticContext };
         const uri = this.options.stylesheetUri;
         await this.loadStylesheetLevel(root, tree, uri ? [uri] : [], new Map());
 
@@ -2768,15 +2918,23 @@ export class Xslt {
         const addModule = async (moduleRoot: XNode, moduleAncestors: string[]): Promise<void> => {
             level.roots.push(moduleRoot);
             let importsDone = false;
+            const isUsed = this.isUsed(moduleRoot, tree.staticContext);
 
-            for (const child of moduleRoot.childNodes) {
+            // The elements that are not used are removed from the module.
+            for (const child of [...moduleRoot.childNodes]) {
                 if (child.nodeType !== DOM_ELEMENT_NODE) {
                     level.declarations.push(child);
                     continue;
                 }
+                if (!isUsed || !this.applyUseWhen(child, tree.staticContext)) {
+                    moduleRoot.removeChild(child);
+                    continue;
+                }
+                this.declareStaticVariable(child, tree.staticContext);
 
                 const isImport = this.isXsltElement(child, 'import');
-                if (isImport && importsDone) {
+                // Since XSLT 3.0, it can be after other declarations, such as the static parameters.
+                if (isImport && importsDone && tree.staticContext.xsltVersion !== '3.0') {
                     throw new Error('<xsl:import> should be the first child node of <xsl:stylesheet> or <xsl:transform>.');
                 }
                 importsDone = importsDone || !isImport;
@@ -2822,6 +2980,91 @@ export class Xslt {
 
         await addModule(root, ancestors);
         tree.levels.push(level);
+    }
+
+    /** Whether an element, or one inside it, has a `use-when` attribute. */
+    private hasUseWhen(element: XNode): boolean {
+        return this.getUseWhen(element) !== undefined ||
+            element.childNodes.some((child) => child.nodeType === DOM_ELEMENT_NODE && this.hasUseWhen(child));
+    }
+
+    /** Gives the `use-when` of an XSLT element, or the `xsl:use-when` of any other element. */
+    private getUseWhen(element: XNode): string | undefined {
+        const isInstruction = this.isXsltElement(element);
+        return element.childNodes.find(
+            (node) => node.nodeType === DOM_ATTRIBUTE_NODE &&
+                (isInstruction ? node.nodeName === 'use-when' : this.isXsltElement(node, 'use-when'))
+        )?.nodeValue;
+    }
+
+    /**
+     * Creates the context of the static expressions of a stylesheet, which are evaluated before
+     * there is a source document. They can only use the static variables.
+     * @param version The version of the stylesheet.
+     */
+    private createStaticContext(version: string | null): ExprContext {
+        const context = new ExprContext([new XDocument()], ['2.0', '3.0'].includes(version) ? version as '2.0' | '3.0' : '1.0');
+        context.warningsCallback = this.warningsCallback;
+        return context;
+    }
+
+    /** Evaluates the `use-when` of an element (XSLT 2.0 section 3.12). */
+    private isUsed(element: XNode, context: ExprContext): boolean {
+        const useWhen = this.getUseWhen(element);
+        if (useWhen === undefined) {
+            return true;
+        }
+        context.instruction = element;
+        return this.xPath.xPathEval(useWhen, context).booleanValue();
+    }
+
+    /**
+     * Removes the elements inside another one that are not used, by their `use-when`.
+     * @param element The element.
+     * @param context The context of the static expressions.
+     * @returns Whether the element itself is used. If it isn't, the caller has to remove it.
+     */
+    private applyUseWhen(element: XNode, context: ExprContext): boolean {
+        if (!this.isUsed(element, context)) {
+            return false;
+        }
+
+        const unused = element.childNodes.filter(
+            (child) => child.nodeType === DOM_ELEMENT_NODE && !this.applyUseWhen(child, context)
+        );
+        if (unused.length > 0) {
+            // Whitespace is stripped before the elements are removed, since it could end up next to other text.
+            const stripped = element.childNodes.filter((child) => this.isTextNode(child) && !this.xsltPassText(child));
+            [...unused, ...stripped].forEach((child) => element.removeChild(child));
+        }
+        return true;
+    }
+
+    /**
+     * Makes a variable or parameter with `static="yes"` available to the static expressions
+     * after it (XSLT 3.0 section 9.7).
+     * @param declaration A declaration of the stylesheet.
+     * @param context The context of the static expressions.
+     */
+    private declareStaticVariable(declaration: XNode, context: ExprContext): void {
+        const isParameter = this.isXsltElement(declaration, 'param');
+        if (
+            context.xsltVersion !== '3.0' ||
+            !(isParameter || this.isXsltElement(declaration, 'variable')) ||
+            !this.isYes(xmlGetAttribute(declaration, 'static') ?? 'no')
+        ) {
+            return;
+        }
+
+        const name = xmlGetAttribute(declaration, 'name');
+        const given = isParameter && this.options.parameters.find((parameter) => parameter.name === name);
+        context.instruction = declaration;
+        context.setVariable(
+            name,
+            given
+                ? this.convertValue(this.toNodeValue(given.value), declaration, context, 'XTTE0590')
+                : runTask(this.computeVariable(context, declaration))
+        );
     }
 
     /**
@@ -2997,6 +3240,9 @@ export class Xslt {
             }
 
             try {
+                if (packageDoc instanceof XDocument && this.hasUseWhen(packageDoc.documentElement)) {
+                    packageDoc = copyDocument(packageDoc);
+                }
                 // Find the xsl:package root element
                 let packageRoot = packageDoc;
                 if (packageDoc.nodeType === DOM_DOCUMENT_NODE) {
@@ -4853,6 +5099,10 @@ export class Xslt {
             }
         }
 
+        if (this.supportsCharacterMaps()) {
+            tree.characterMaps = this.collectCharacterMaps(tree);
+        }
+
         for (const level of tree.levels) {
             for (const child of level.declarations) {
                 const isCollected = isGlobalVariable(child) || isDecimalFormat(child) || (
@@ -5698,8 +5948,7 @@ export class Xslt {
             itemSeparator: this.itemSeparator,
             indent,
             stripWhitespaceOutput: this.options.stripWhitespaceOutput,
-            ...this.outputProperties,
-            ...this.readOutputProperties(template, context)
+            ...this.mergeOutputProperties(this.readOutputProperties(template, context))
         });
 
         // Store in result documents map

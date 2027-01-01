@@ -231,4 +231,14 @@ describe('xsl:output', () => {
         );
         expect(xslt.getResultDocuments().get('b')).toBe('<!DOCTYPE b SYSTEM "2.dtd">\n<b/>');
     });
+
+    it('adds up its cdata-section-elements and the ones of xsl:result-document', async () => {
+        const xslt = new Xslt();
+        await transform(
+            '<xsl:output cdata-section-elements="a"/>',
+            '<xsl:result-document href="r" cdata-section-elements="b"><o><a>1</a><b>2</b></o></xsl:result-document>',
+            xslt
+        );
+        expect(xslt.getResultDocuments().get('r')).toBe('<o><a><![CDATA[1]]></a><b><![CDATA[2]]></b></o>');
+    });
 });
