@@ -44,6 +44,12 @@ describe('xsl:character-map', () => {
         assert.equal(await run(declarations, '<o xmlns="urn:u" a="u"/>'), '<o xmlns="urn:u" a="[m]"/>');
     });
 
+    it('replaces tabs in attributes, and writes line breaks that are not in the map as references', async () => {
+        const declarations = '<xsl:output use-character-maps="m"/><xsl:character-map name="m">' +
+            '<xsl:output-character character="&#9;" string="&#10;"/></xsl:character-map>';
+        assert.equal(await run(declarations, '<o a="b&#9;c&#10;d"/>'), '<o a="b\nc&#10;d"/>');
+    });
+
     it('writes the string even if the encoding does not have its characters', async () => {
         const declarations = '<xsl:output encoding="us-ascii" use-character-maps="m"/>' +
             '<xsl:character-map name="m"><xsl:output-character character="é" string="è"/></xsl:character-map>';
