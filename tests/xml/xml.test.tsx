@@ -80,6 +80,38 @@ describe('General XML', () => {
         assert.equal(await run(), '../l.gif|http://b.com/l.gif');
     });
 
+    describe('line endings', () => {
+        it('reads those of Windows and old Mac files as line feeds', () => {
+            const xmlString = '<root>\r\n<a>1\r2</a>\r\n<!--3\r\n4--><![CDATA[5\r\n6]]></root>';
+
+            const outXmlString = xmlText(new XmlParser().xmlParse(xmlString));
+
+            assert.equal(outXmlString, '<root>\n<a>1\n2</a>\n<!--3\n4-->5\n6</root>');
+        });
+
+        it('keeps a carriage return written as a reference', () => {
+            const root = new XmlParser().xmlParse('<root>1&#13;\r\n2</root>').documentElement;
+
+            assert.equal(root.childNodes[0].nodeValue, '1\r\n2');
+        });
+
+        it('are found by expressions', async () => {
+            const xmlParser = new XmlParser();
+            const outXmlString = await new Xslt().xsltProcess(
+                xmlParser.xmlParse('<root>red\r\ngreen\r\nblue</root>'),
+                xmlParser.xmlParse(
+                    `<xsl:stylesheet version="2.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+                        <xsl:template match="/">
+                            <o><xsl:for-each select="tokenize(root, '\\n')">[<xsl:value-of select="."/>]</xsl:for-each></o>
+                        </xsl:template>
+                    </xsl:stylesheet>`
+                )
+            );
+
+            assert.equal(outXmlString, '<o>[red][green][blue]</o>');
+        });
+    });
+
     describe('internal DTD subset', () => {
         const parse = (subset: string, document: string) =>
             xmlText(new XmlParser().xmlParse(`<!DOCTYPE r [${subset}]>${document}`));
